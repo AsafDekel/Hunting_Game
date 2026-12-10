@@ -4,12 +4,12 @@
 //    These values are not secret; security comes from firestore.rules.
 // =====================================================================
 export const firebaseConfig = {
-  apiKey: "PASTE_API_KEY_HERE",
-  authDomain: "",
-  projectId: "",
-  storageBucket: "",
-  messagingSenderId: "",
-  appId: ""
+  apiKey: "AIzaSyBooyVO8XK5-cbaLEsXHeAWE_T58dZJ0IY",
+  authDomain: "hunting-game-132c0.firebaseapp.com",
+  projectId: "hunting-game-132c0",
+  storageBucket: "hunting-game-132c0.firebasestorage.app",
+  messagingSenderId: "7880869879",
+  appId: "1:7880869879:web:8d152c072b524f207bd0f2"
 };
 
 // =====================================================================
