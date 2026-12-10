@@ -1,0 +1,27 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Any signed-in player can read players (needed to match faces of nearby players).
+    // Only you can write your own document.
+    match /players/{uid} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && request.auth.uid == uid;
+    }
+
+    match /hits/{hitId} {
+      // You can only record hits as yourself.
+      allow create: if request.auth != null
+                    && request.resource.data.shooterId == request.auth.uid
+                    && request.resource.data.seen == false;
+      // Shooter and target can read the hit.
+      allow read: if request.auth != null
+                  && (resource.data.targetId == request.auth.uid
+                      || resource.data.shooterId == request.auth.uid);
+      // The target may only flip "seen".
+      allow update: if request.auth != null
+                    && resource.data.targetId == request.auth.uid
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seen']);
+    }
+  }
+}
