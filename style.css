@@ -167,8 +167,25 @@ button:disabled { opacity: .45; }
 /* v4: game */
 #world-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .floor-btn { position: absolute; right: 16px; bottom: calc(env(safe-area-inset-bottom) + 50px); }
-.floor-calib { position: absolute; left: 16px; right: 16px; top: calc(env(safe-area-inset-top) + 70px); background: rgba(13,15,20,.88); border: 1px solid var(--line); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 12px; color: white; }
+#screen-game { touch-action: none; -webkit-user-select: none; user-select: none; }
+.floor-calib { position: absolute; left: 10px; right: 10px; bottom: calc(env(safe-area-inset-bottom) + 10px); background: rgba(13,15,20,.82); border: 1px solid var(--line);
+  border-radius: 16px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; color: white; }
+.floor-calib .calib-title { font-size: 14px; line-height: 1.35; margin: 0; }
+.floor-calib .seg { display: flex; gap: 6px; }
+.floor-calib .seg button { flex: 1; padding: 9px; font-size: 15px; background: #232733; color: var(--text); }
+.floor-calib .seg button.active { background: #1f6f43; color: white; box-shadow: 0 0 0 2px #5affa0 inset; }
+.floor-calib .nudge { display: flex; align-items: center; gap: 8px; }
+.floor-calib .nudge button { flex: 1; padding: 9px; font-size: 15px; }
+.floor-calib .nudge span { min-width: 64px; text-align: center; font-size: 14px; }
+.floor-calib .hint { margin: 0; font-size: 12px; color: var(--muted); text-align: center; }
+.floor-calib .primary { padding: 10px; }
 .row-between.gap { gap: 10px; }
 .row-between.gap > button { flex: 1; }
 .floor-calib .small-text { font-size: 14px; opacity: 1; line-height: 1.45; }
 #screen-game.calibrating .fire, #screen-game.calibrating .crosshair { display: none; }
+.banner { position: absolute; left: 16px; right: 16px; top: calc(env(safe-area-inset-top) + 74px); padding: 12px 14px; border-radius: 14px;
+  background: linear-gradient(135deg, rgba(255,59,79,.95), rgba(255,107,59,.95)); color: white; font-weight: 800; font-size: 16px; text-align: center; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
+.banner.pop { animation: pop .35s ease-out; }
+@keyframes pop { from { transform: scale(.85); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+#screen-game.calibrating .floor-btn { display: none; }
+.version { text-align: center; font-size: 12px; color: var(--muted); }

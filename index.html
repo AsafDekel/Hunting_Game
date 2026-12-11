@@ -20,7 +20,7 @@
     <div class="logo"><span class="ring"></span>FaceTag</div>
     <div class="spinner"></div>
     <p id="loading-text" class="muted">טוען…</p>
-    <p class="muted small-text">בפעם הראשונה יורדים כ-35MB של מודלים. אחר כך הם נשמרים בטלפון.</p>
+    <p class="muted small-text">בפעם הראשונה יורדים כ-50MB של מודלים. אחר כך הם נשמרים בטלפון.</p>
   </section>
 
   <section id="screen-error" class="screen center" hidden>
@@ -122,6 +122,7 @@
         <button id="btn-switch-user" class="danger">החלף משתמש (רישום שחקן חדש בטלפון הזה)</button>
       </div>
     </details>
+    <p class="version">FaceTag · גרסה 7</p>
   </section>
 
   <section id="screen-scores" class="screen" hidden>
@@ -150,6 +151,7 @@
       </div>
     </div>
     <div id="game-feedback" class="feedback" hidden></div>
+    <div id="game-banner" class="banner" hidden dir="rtl"></div>
     <div id="timing" class="timing" hidden>
       <div class="timing-bar"><div id="timing-zone" class="timing-zone"></div><div id="timing-marker" class="timing-marker"></div></div>
       <div class="timing-hint" dir="rtl">לחץ שוב כשהסמן על הירוק</div>
@@ -157,14 +159,17 @@
     <button id="btn-fire" class="fire">אש</button>
     <button id="btn-floor" class="icon floor-btn" aria-label="כיול רצפה">⌖</button>
     <div id="floor-calib" class="floor-calib" hidden dir="rtl">
-      <p><b>כיוון רצפה</b>: כדי שהמפלצות והצמחים יעמדו על הרצפה ולא ירחפו.</p>
-      <p class="small-text">1. בחר: אתה עומד או יושב?</p>
-      <div class="row-between gap">
-        <button id="btn-floor-stand" class="secondary">🧍 עומד</button>
-        <button id="btn-floor-sit" class="secondary">🪑 יושב</button>
+      <p class="calib-title">כוון את הטלפון לרצפה והזז את העיגול הירוק עד שהוא <b>שוכב על הרצפה</b></p>
+      <div class="seg">
+        <button id="btn-floor-stand">🧍 אני עומד</button>
+        <button id="btn-floor-sit">🪑 אני יושב</button>
       </div>
-      <p class="small-text">2. כוון את הטלפון קצת למטה. אם הרשת הירוקה לא יושבת על הרצפה, <b>גרור עם האצבע למעלה או למטה</b> על המסך עד שהיא יושבת.</p>
-      <p id="floor-height" class="mono small-text"></p>
+      <div class="nudge">
+        <button id="btn-floor-up" class="secondary">▲ למעלה</button>
+        <span id="floor-height" class="mono"></span>
+        <button id="btn-floor-down" class="secondary">▼ למטה</button>
+      </div>
+      <p class="hint">אפשר גם לגרור עם האצבע על המסך</p>
       <button id="btn-floor-save" class="primary">שמור</button>
     </div>
   </section>

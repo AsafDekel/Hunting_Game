@@ -15,8 +15,33 @@ import { similarityTransform } from "./align.js";
 
 let human = null;
 let arc = null; // background worker running ArcFace
+let yolo = null; // background worker running YOLOv8 (people + screens)
 let nextId = 1;
 const pending = new Map();
+const yoloPending = new Map();
+
+/** Starts a model worker; results are routed to `map` by request id. */
+async function startWorker(script, model, map) {
+  const worker = new Worker(new URL(script, import.meta.url), { type: "module" });
+  await new Promise((resolve, reject) => {
+    worker.onmessage = e => {
+      const m = e.data;
+      if (m.type === "ready") resolve();
+      else if (m.type === "result") { map.get(m.id)?.resolve(m); map.delete(m.id); }
+      else if (m.type === "error") {
+        if (m.id && map.has(m.id)) { map.get(m.id).reject(new Error(m.error)); map.delete(m.id); }
+        else reject(new Error(m.error));
+      }
+    };
+    worker.onerror = e => reject(new Error(e.message || "worker failed"));
+    worker.postMessage({
+      type: "init",
+      wasmPaths: new URL("../vendor/ort/", import.meta.url).href,
+      modelUrl: new URL(model, import.meta.url).href
+    });
+  });
+  return worker;
+}
 
 const humanConfig = {
   modelBasePath: "./models/",
@@ -27,8 +52,8 @@ const humanConfig = {
   gesture: { enabled: false },
   body: { enabled: false },
   hand: { enabled: false },
-  object: { enabled: false },
   segmentation: { enabled: false },
+  object: { enabled: false },
   face: {
     enabled: true,
     detector: { modelPath: "blazeface.json", rotation: true, maxDetected: 6, skipFrames: 0, skipTime: 0, minConfidence: 0.4, return: false },
@@ -36,7 +61,7 @@ const humanConfig = {
     iris: { enabled: false },
     emotion: { enabled: false },
     attention: { enabled: false },
-    antispoof: { enabled: false },
+    antispoof: { enabled: true, modelPath: "antispoof.json", skipFrames: 0, skipTime: 0 }, // real face vs. photo/screen
     liveness: { enabled: false },
     description: { enabled: true, modelPath: "faceres.json", skipFrames: 0, skipTime: 0, minConfidence: 0.1 } // age estimate
   }
@@ -46,26 +71,10 @@ export async function loadModels(onProgress) {
   onProgress?.("מודל איתור פנים");
   human = new Human(humanConfig);
   await human.load();
+  onProgress?.("מודל איתור אנשים (YOLO)");
+  yolo = await startWorker("./yolo-worker.js", "../models/yolov8n.onnx", yoloPending);
   onProgress?.("מודל זיהוי פנים (ArcFace)");
-  const worker = new Worker(new URL("./arc-worker.js", import.meta.url), { type: "module" });
-  await new Promise((resolve, reject) => {
-    worker.onmessage = e => {
-      const m = e.data;
-      if (m.type === "ready") resolve();
-      else if (m.type === "result") { pending.get(m.id)?.resolve(m.embedding); pending.delete(m.id); }
-      else if (m.type === "error") {
-        if (m.id && pending.has(m.id)) { pending.get(m.id).reject(new Error(m.error)); pending.delete(m.id); }
-        else reject(new Error(m.error));
-      }
-    };
-    worker.onerror = e => reject(new Error(e.message || "worker failed"));
-    worker.postMessage({
-      type: "init",
-      wasmPaths: new URL("../vendor/ort/", import.meta.url).href,
-      modelUrl: new URL("../models/w600k_mbf.onnx", import.meta.url).href
-    });
-  });
-  arc = worker;
+  arc = await startWorker("./arc-worker.js", "../models/w600k_mbf.onnx", pending);
 }
 
 // ---------------------------------------------------------------- frame grab
@@ -147,11 +156,11 @@ async function embed(source, mesh) {
   }
   const stats = cropStats(d);
   const id = nextId++;
-  const emb = await new Promise((resolve, reject) => {
+  const res = await new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
     arc.postMessage({ type: "run", id, data: t }, [t.buffer]);
   });
-  return { embedding: normalize(emb), ...stats };
+  return { embedding: normalize(res.embedding), ...stats };
 }
 
 /** Draws the last aligned face (what the recognizer actually sees) into a canvas. */
@@ -159,6 +168,29 @@ export function drawLastCrop(canvas) {
   if (!lastCrop || !canvas) return;
   canvas.width = canvas.height = 112;
   canvas.getContext("2d").putImageData(lastCrop, 0, 0);
+}
+
+// ---------------------------------------------------------------- people + screens (YOLO)
+
+const YOLO_SIZE = 640;
+const yoloCanvas = document.createElement("canvas");
+yoloCanvas.width = yoloCanvas.height = YOLO_SIZE;
+const yoloCtx = yoloCanvas.getContext("2d", { willReadFrequently: true });
+
+/** Detects people and screens in `source` (canvas). Returns boxes in source pixels. */
+async function detectObjects(source) {
+  const w = source.width, h = source.height;
+  const r = YOLO_SIZE / Math.max(w, h);
+  yoloCtx.fillStyle = "#727272";
+  yoloCtx.fillRect(0, 0, YOLO_SIZE, YOLO_SIZE);
+  yoloCtx.drawImage(source, 0, 0, Math.round(w * r), Math.round(h * r));
+  const rgba = yoloCtx.getImageData(0, 0, YOLO_SIZE, YOLO_SIZE).data;
+  const id = nextId++;
+  const res = await new Promise((resolve, reject) => {
+    yoloPending.set(id, { resolve, reject });
+    yolo.postMessage({ type: "run", id, rgba, minScore: Math.min(CONFIG.personMinScore, CONFIG.screenMinScore) }, [rgba.buffer]);
+  });
+  return res.detections.map(d => ({ label: d.label, score: d.score, box: { x: d.x / r, y: d.y / r, w: d.w / r, h: d.h / r } }));
 }
 
 // ---------------------------------------------------------------- detection
@@ -181,16 +213,28 @@ function quality(f, sizePx, lim) {
  * [{box:{x,y,w,h} (video pixels), age, quality, pose:{x,y,ipdPx}, embedding|null, sharpness, brightness}]
  * Embeddings are computed only for faces that pass the quality gate (biggest first).
  */
-export async function detectFaces(source, { maxEmbed = CONFIG.maxEmbedPerFrame, maxYawDeg = CONFIG.maxYawDeg, maxPitchDeg = CONFIG.maxPitchDeg, age = true } = {}) {
-  if (!human || !arc) return [];
+export async function detectFaces(source, opts = {}) {
+  return (await detectScene(source, { ...opts, objects: false })).faces;
+}
+
+const SCREEN_LABELS = new Set(["tv", "laptop", "cell phone"]);
+
+/**
+ * Faces plus (optionally) people and screens in one pass:
+ * { faces: [...as above], persons: [{box, score}], screens: [{box, label}] } — all in video pixels.
+ */
+export async function detectScene(source, { maxEmbed = CONFIG.maxEmbedPerFrame, maxYawDeg = CONFIG.maxYawDeg, maxPitchDeg = CONFIG.maxPitchDeg, age = true, objects = true } = {}) {
+  if (!human || !arc) return { faces: [], persons: [], screens: [] };
   let scale = 1;
   if (source instanceof HTMLVideoElement) {
-    if (source.readyState < 2 || !source.videoWidth) return [];
+    if (source.readyState < 2 || !source.videoWidth) return { faces: [], persons: [], screens: [] };
     const g = grabFrame(source);
     source = g.canvas;
     scale = g.scale;
   }
   // Age (FaceRes) is optional per call: the game asks for it only every few frames to save time.
+  // Faces (Human, on the GPU) and people/screens (YOLO, background thread) run in parallel.
+  const objectsP = objects && yolo ? detectObjects(source) : Promise.resolve([]);
   const res = await human.detect(source, { face: { description: { enabled: age } } });
   const lim = { maxYawDeg, maxPitchDeg };
   const faces = (res.face || [])
@@ -201,6 +245,7 @@ export async function detectFaces(source, { maxEmbed = CONFIG.maxEmbedPerFrame, 
         raw: f,
         box: { x: x / scale, y: y / scale, w: w / scale, h: h / scale },
         age: f.age ?? null,
+        real: typeof f.real === "number" ? f.real : null,
         quality: quality(f, w / scale, lim),
         pose: { x: p.x, y: p.y, ipdPx: p.ipdPx / scale },
         embedding: null, sharpness: null, brightness: null
@@ -214,7 +259,12 @@ export async function detectFaces(source, { maxEmbed = CONFIG.maxEmbedPerFrame, 
     n++;
   }
   for (const f of faces) delete f.raw;
-  return faces;
+  const objs = (await objectsP).map(o => ({ ...o, box: { x: o.box.x / scale, y: o.box.y / scale, w: o.box.w / scale, h: o.box.h / scale } }));
+  return {
+    faces,
+    persons: objs.filter(o => o.label === "person" && o.score >= CONFIG.personMinScore).map(o => ({ box: o.box, score: o.score })),
+    screens: objs.filter(o => SCREEN_LABELS.has(o.label) && o.score >= CONFIG.screenMinScore).map(o => ({ box: o.box, label: o.label, score: o.score }))
+  };
 }
 
 /** facing: "user" (front) or "environment" (back). Higher resolution = sharper faces at distance. */

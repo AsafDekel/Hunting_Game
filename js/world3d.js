@@ -593,6 +593,41 @@ export class World3D {
     return Math.asin(Math.max(-1, Math.min(1, fwd.y))) * 180 / Math.PI;
   }
 
+  /** Current camera rotation (for stabilising labels between face detections). */
+  getQuaternion() {
+    return this._ready && this.oriented ? this.camera.quaternion.clone() : null;
+  }
+
+  /**
+   * Where a screen point seen with camera rotation `q` appears now (after the phone turned).
+   * Returns {x, y}; unchanged if there is no gyroscope.
+   */
+  reproject(x, y, q) {
+    if (!q || !this._ready || !this.oriented || !this._w) return { x, y };
+    const cam = this._tmpCam || (this._tmpCam = this.camera.clone());
+    cam.fov = this.camera.fov; cam.aspect = this.camera.aspect; cam.updateProjectionMatrix();
+    cam.position.copy(this.camera.position);
+    cam.quaternion.copy(q);
+    cam.updateMatrixWorld(true);
+    const p = new THREE.Vector3((x / this._w) * 2 - 1, -(y / this._h) * 2 + 1, 0.5).unproject(cam);
+    const dir = p.sub(cam.position).normalize();
+    const s = this._toScreen(this.camera.position.clone().addScaledVector(dir, 5));
+    return { x: s.x, y: s.y };
+  }
+
+  /** Direction (degrees) of a screen point in the room: {yaw, pitch}. */
+  dirAt(x, y) {
+    if (!this._ready || !this._w) return null;
+    this.camera.updateMatrixWorld(true);
+    const p = new THREE.Vector3((x / this._w) * 2 - 1, -(y / this._h) * 2 + 1, 0.5).unproject(this.camera).sub(this.camera.position).normalize();
+    return { yaw: (Math.atan2(p.x, -p.z) * 180) / Math.PI, pitch: (Math.asin(p.y) * 180) / Math.PI };
+  }
+
+  yawAt(x, y) {
+    const d = this.dirAt(x, y);
+    return d ? d.yaw : null;
+  }
+
   /** Camera height above the floor (meters). */
   setFloorHeight(h, save = false) {
     this.floorHeight = Math.min(2.0, Math.max(0.4, h));
@@ -601,22 +636,22 @@ export class World3D {
     return this.floorHeight;
   }
 
-  /** Shows a floor grid (used while calibrating). */
+  /** Shows a green circle + grid on the virtual floor (used while calibrating). */
   showGrid(on) {
     this._init();
     if (!this._grid) {
       const g = new THREE.Group();
-      const mat = new THREE.LineBasicMaterial({ color: 0x5affa0, transparent: true, opacity: 0.75 });
-      const pts = [];
-      for (let i = -6; i <= 6; i++) {
-        pts.push(new THREE.Vector3(i * 0.5, 0, -3), new THREE.Vector3(i * 0.5, 0, 3));
-        pts.push(new THREE.Vector3(-3, 0, i * 0.5), new THREE.Vector3(3, 0, i * 0.5));
+      const green = 0x40ff90;
+      const lines = [];
+      for (let i = -4; i <= 4; i++) {
+        lines.push(new THREE.Vector3(i * 0.25, 0, -1), new THREE.Vector3(i * 0.25, 0, 1));
+        lines.push(new THREE.Vector3(-1, 0, i * 0.25), new THREE.Vector3(1, 0, i * 0.25));
       }
-      g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), mat));
-      const disc = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.5, 48), new THREE.MeshBasicMaterial({ color: 0x5affa0, transparent: true, opacity: 0.9, side: THREE.DoubleSide }));
-      disc.rotation.x = -Math.PI / 2;
-      g.add(disc);
-      g.position.y = 0.01;
+      g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(lines), new THREE.LineBasicMaterial({ color: green, transparent: true, opacity: 0.55 })));
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(0.5, 48), new THREE.MeshBasicMaterial({ color: green, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }));
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.47, 0.52, 64), new THREE.MeshBasicMaterial({ color: green, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false }));
+      const dot = new THREE.Mesh(new THREE.CircleGeometry(0.05, 24), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
+      for (const m of [disc, ring, dot]) { m.rotation.x = -Math.PI / 2; g.add(m); }
       this._grid = g;
       this.scene.add(g);
     }
@@ -791,11 +826,14 @@ export class World3D {
       this.onEvent?.("growl", { pan: Math.max(-1, Math.min(1, (s.x - this._w / 2) / (this._w / 2))) });
     }
     if (this.gridOn && this._grid) {
-      // keep the grid centred a bit in front of where the camera looks
+      // Put the circle where the centre of the screen meets the virtual floor (or 2.5 m ahead).
       const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
-      fwd.y = 0;
-      if (fwd.lengthSq() > 1e-4) fwd.normalize().multiplyScalar(2.2);
-      this._grid.position.set(fwd.x, 0.01, fwd.z);
+      let dist = 2.5;
+      if (fwd.y < -0.05) dist = Math.min(6, Math.max(0.8, this.floorHeight / -fwd.y * Math.hypot(fwd.x, fwd.z)));
+      const flat = new THREE.Vector3(fwd.x, 0, fwd.z);
+      if (flat.lengthSq() < 1e-4) flat.set(0, 0, -1);
+      flat.normalize().multiplyScalar(dist);
+      this._grid.position.set(flat.x, 0.01, flat.z);
     }
     this._updatePuffs(now);
     this.renderer.render(this.scene, this.camera);

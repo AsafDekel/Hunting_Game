@@ -1,8 +1,8 @@
 import { CONFIG, firebaseConfig } from "./config.js";
 import * as fb from "./firebase.js";
-import { loadModels, detectFaces, startCamera, stopCamera, drawLastCrop } from "./face.js";
+import { loadModels, detectFaces, detectScene, startCamera, stopCamera, drawLastCrop } from "./face.js";
 import { emptySignature, isEmpty, allSamples, simTo, maxCross, withRecent, withAssisted, cosine, median } from "./signature.js";
-import { Tracker, bodyBox, containsPoint, prepareCandidates } from "./tracker.js";
+import { PersonTracker, buildEntities, containsPoint, prepareCandidates } from "./tracker.js";
 import { distanceMeters, watchLocation } from "./geo.js";
 import { play, say, unlockAudio } from "./sound.js";
 import { World3D } from "./world3d.js";
@@ -693,7 +693,7 @@ async function startGame() {
   unlockAudio();
   const orientation = world.enableOrientation(); // must start inside the tap (iOS permission)
   show("game");
-  Object.assign(game, { points: 0, tracks: [], tracker: new Tracker(CONFIG), wounds: {}, protectUntil: {}, npcKills: [], lockKey: null, note: "טוען שחקנים…" });
+  Object.assign(game, { points: 0, tracks: [], tracker: new PersonTracker(CONFIG), wounds: {}, protectUntil: {}, npcKills: [], labels: new Map(), ignoreZones: [], lockKey: null, note: "טוען שחקנים…" });
   clearEffects();
   updateHud();
   try {
@@ -730,7 +730,7 @@ function exitGame() {
   showHome();
 }
 $("btn-exit").onclick = exitGame;
-// --- floor calibration: standing/sitting preset + drag a grid onto the real floor
+// --- floor calibration: standing/sitting preset + move a green circle onto the real floor
 function openFloorCalib() {
   $("floor-calib").hidden = false;
   $("screen-game").classList.add("calibrating");
@@ -743,23 +743,38 @@ function closeFloorCalib(save) {
   $("screen-game").classList.remove("calibrating");
   world.showGrid(false);
 }
-function renderFloorHeight() { $("floor-height").textContent = `גובה הטלפון מהרצפה: ${world.floorHeight.toFixed(2)} מ׳`; }
+function renderFloorHeight() {
+  const h = world.floorHeight;
+  $("floor-height").textContent = `${h.toFixed(2)} מ׳`;
+  $("btn-floor-stand").classList.toggle("active", Math.abs(h - CONFIG.standingHeight) < 0.01);
+  $("btn-floor-sit").classList.toggle("active", Math.abs(h - CONFIG.sittingHeight) < 0.01);
+}
+// The circle moves UP on the screen when the phone is assumed LOWER above the floor.
+function nudgeFloor(dir) { world.setFloorHeight(world.floorHeight + dir * 0.03); renderFloorHeight(); }
 $("btn-floor").onclick = () => openFloorCalib();
 $("btn-floor-stand").onclick = () => { world.setFloorHeight(CONFIG.standingHeight); renderFloorHeight(); };
 $("btn-floor-sit").onclick = () => { world.setFloorHeight(CONFIG.sittingHeight); renderFloorHeight(); };
 $("btn-floor-save").onclick = () => { closeFloorCalib(true); play("done"); showFeedback("הרצפה נשמרה", "hit"); };
+for (const [id, dir] of [["btn-floor-up", -1], ["btn-floor-down", 1]]) {
+  let timer = null;
+  const stop = () => { clearInterval(timer); timer = null; };
+  $(id).addEventListener("pointerdown", e => { e.preventDefault(); nudgeFloor(dir); stop(); timer = setInterval(() => nudgeFloor(dir), 120); });
+  for (const ev of ["pointerup", "pointerleave", "pointercancel"]) $(id).addEventListener(ev, stop);
+}
+// Drag anywhere on the camera image: finger down = circle down.
 let floorDrag = null;
 $("screen-game").addEventListener("pointerdown", e => {
-  if ($("floor-calib").hidden || e.target.closest("#floor-calib")) return;
+  if ($("floor-calib").hidden || e.target.closest("#floor-calib, button")) return;
   floorDrag = { y: e.clientY, h: world.floorHeight };
 });
 $("screen-game").addEventListener("pointermove", e => {
   if (!floorDrag) return;
-  // drag down = the floor goes down (phone is higher above it)
+  e.preventDefault();
   world.setFloorHeight(floorDrag.h + (e.clientY - floorDrag.y) * 0.004);
   renderFloorHeight();
 });
 window.addEventListener("pointerup", () => { floorDrag = null; });
+window.addEventListener("pointercancel", () => { floorDrag = null; });
 
 async function refreshCandidates() {
   try {
@@ -785,21 +800,27 @@ function updateHud() {
 
 async function detectLoop() {
   while (game.running) {
-    // While the phone turns fast, faces are blurry and boxes would lag: pause scanning
-    // (this also keeps the 3D world perfectly smooth during turns).
+    // While the phone turns fast, faces are blurry: pause scanning (keeps the 3D world smooth).
     if (world.angularSpeed > CONFIG.fastTurnDegPerSec) {
       game.rotating = true;
       await new Promise(r => setTimeout(r, 100));
       continue;
     }
-    if (game.rotating) { game.rotating = false; game.tracks = []; }
+    game.rotating = false;
     try {
       game.frameNo = (game.frameNo || 0) + 1;
-      const faces = await detectFaces($("game-video"), { age: game.frameNo % 4 === 1 });
+      const q = world.getQuaternion(); // camera rotation when this frame was taken
+      const scene = await detectScene($("game-video"), { age: game.frameNo % 4 === 1 });
       if (!game.running) break;
       const now = Date.now();
-      game.tracks = game.tracker.update(faces, game.candidates, now);
-      const fresh = game.tracks.filter(t => t.newTag);
+      const tracks = game.tracker.update(buildEntities(scene, CONFIG), game.candidates, now);
+      for (const t of tracks) if (t.visible) t.q = q;
+      game.tracks = tracks;
+      for (const t of tracks.filter(t => t.promoted)) {
+        play("scanPlayer");
+        showBanner(`זוהה! ה-NPC הוא ${t.name}, שחקן משתתף. חיסול שלו שווה ${CONFIG.points.playerKill} נקודות`);
+      }
+      const fresh = tracks.filter(t => t.newTag);
       if (fresh.length && now - game.lastTagSound > 900) {
         game.lastTagSound = now;
         play(fresh.some(t => t.kind === "player") ? "scanPlayer" : "scanNpc");
@@ -810,6 +831,17 @@ async function detectLoop() {
       await new Promise(r => setTimeout(r, 200));
     }
   }
+}
+
+function showBanner(text) {
+  const el = $("game-banner");
+  el.textContent = text;
+  el.hidden = false;
+  el.classList.remove("pop");
+  void el.offsetWidth;
+  el.classList.add("pop");
+  clearTimeout(game.bannerTimer);
+  game.bannerTimer = setTimeout(() => { el.hidden = true; }, 3500);
 }
 
 // --- geometry between camera pixels and the screen (video uses object-fit: cover)
@@ -833,22 +865,81 @@ function resizeCanvas() {
 }
 window.addEventListener("resize", () => { if (state.screen === "game") resizeCanvas(); });
 
-const npcAlreadyKilled = (t, now) =>
-  t.embedding && game.npcKills.some(k => now - k.at < CONFIG.npcKillMemoryMs && cosine(k.emb, t.embedding) >= CONFIG.npcSameSim);
+/** Has this NPC already been "killed" recently? (same track, same face, or same direction) */
+function npcAlreadyKilled(t, now) {
+  return game.npcKills.some(k => now - k.at < CONFIG.npcKillMemoryMs && (
+    k.trackId === t.id ||
+    (k.emb && t.embedding && cosine(k.emb, t.embedding) >= CONFIG.npcSameSim) ||
+    (k.yaw !== null && t.yaw !== null && t.yaw !== undefined && Math.abs(((k.yaw - t.yaw + 540) % 360) - 180) < CONFIG.npcSameDirectionDeg)
+  ));
+}
+
+/**
+ * Screen position of each person, stabilised: the detection is a few frames old, so we move it
+ * by how much the phone has turned since then (gyroscope), and smooth the result.
+ */
+function updateViews(g) {
+  const seen = new Set();
+  for (const t of game.tracks) {
+    if (t.kind === "new") continue;
+    seen.add(t.id);
+    const body = toScreen(t.box, g);
+    const head = t.face ? toScreen(t.face, g) : { x: body.x + body.w * 0.3, y: body.y, w: body.w * 0.4, h: body.h * 0.15 };
+    const anchor = { x: head.x + head.w / 2, y: head.y };
+    const now = world.reproject(anchor.x, anchor.y, t.q);
+    const dx = now.x - anchor.x, dy = now.y - anchor.y;
+    let lab = game.labels.get(t.id);
+    if (!lab) { lab = { x: now.x, y: now.y }; game.labels.set(t.id, lab); }
+    lab.x += (now.x - lab.x) * 0.5;
+    lab.y += (now.y - lab.y) * 0.5;
+    const ox = lab.x - anchor.x, oy = lab.y - anchor.y;
+    t.view = {
+      body: { x: body.x + ox, y: body.y + oy, w: body.w, h: body.h },
+      head: { x: head.x + ox, y: head.y + oy, w: head.w, h: head.h },
+      label: { x: lab.x, y: lab.y }
+    };
+    const dir = world.dirAt(t.view.head.x + t.view.head.w / 2, t.view.head.y + t.view.head.h / 2);
+    t.yaw = dir ? dir.yaw : null;
+    t.pitch = dir ? dir.pitch : null;
+    t.ignored = isIgnored(t);
+  }
+  for (const id of [...game.labels.keys()]) if (!seen.has(id)) game.labels.delete(id);
+}
+
+// --- "this is a screen/picture": the player taps a tag to ignore that spot (TV, poster…)
+const angDiff = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+function isIgnored(t) {
+  if (t.yaw === null || t.yaw === undefined || t.kind === "player") return false;
+  return (game.ignoreZones || []).some(z => angDiff(z.yaw, t.yaw) < CONFIG.ignoreZoneDeg && Math.abs(z.pitch - t.pitch) < CONFIG.ignoreZoneDeg);
+}
+
+function tagAt(x, y) {
+  return game.tracks.find(t => t.view && !t.ignored && t.kind === "npc" &&
+    Math.abs(x - t.view.label.x) < 60 && y > t.view.label.y - 50 && y < t.view.label.y + 10);
+}
+
+$("game-canvas").addEventListener("click", e => {
+  if (!game.running || !$("floor-calib").hidden) return;
+  const r = $("game-canvas").getBoundingClientRect();
+  const t = tagAt(e.clientX - r.left, e.clientY - r.top);
+  if (!t || t.yaw === null) return;
+  if (!confirm("לסמן את זה כמסך או תמונה (לא בן אדם)?\nהמשחק יתעלם מהמקום הזה עד סוף המשחק.")) return;
+  (game.ignoreZones ||= []).push({ yaw: t.yaw, pitch: t.pitch });
+  showFeedback("סומן כמסך: לא ייספר", "protected");
+});
 
 /** What is under the crosshair right now: {type: "player"|"npc"|"monster", ...} or null. */
 function targetUnderCrosshair() {
   const g = geometry();
-  const p = { x: (g.dw / 2 - g.ox) / g.scale, y: (g.dh / 2 - g.oy) / g.scale };
-  const faceDist = t => Math.hypot(t.box.x + t.box.w / 2 - p.x, t.box.y + t.box.h / 2 - p.y);
+  const c = { x: g.dw / 2, y: g.dh / 2 };
   const t = (game.rotating ? [] : game.tracks)
-    .filter(t => t.kind !== "scan" && containsPoint(bodyBox(t.box), p))
-    .sort((a, b) => faceDist(a) - faceDist(b))[0];
+    .filter(t => t.visible && t.view && !t.ignored && (t.kind === "player" || t.kind === "npc") && containsPoint(t.view.body, c))
+    .sort((a, b) => Math.hypot(a.view.label.x - c.x, a.view.label.y - c.y) - Math.hypot(b.view.label.x - c.x, b.view.label.y - c.y))[0];
   if (t) {
-    const s = toScreen(t.box, g);
-    return { type: t.kind, track: t, x: s.x + s.w / 2, y: s.y + s.h * 0.9 };
+    const h = t.view.head;
+    return { type: t.kind, track: t, x: h.x + h.w / 2, y: h.y + h.h * 1.2 };
   }
-  const m = world.monsterAt(g.dw / 2, g.dh / 2);
+  const m = world.monsterAt(c.x, c.y);
   if (m) return { type: "monster", monster: m, x: m.screen.cx, y: m.screen.cy };
   return null;
 }
@@ -861,8 +952,9 @@ function renderLoop() {
   const now = performance.now();
   ctx.clearRect(0, 0, g.dw, g.dh);
 
-  world.render(now, $("game-video"), game.tracks.map(t => toScreen(bodyBox(t.box), g)));
-  drawTracks(ctx, g);
+  updateViews(g);
+  world.render(now, $("game-video"), game.tracks.filter(t => t.view).map(t => t.view.body));
+  drawTags(ctx);
   drawEffects(ctx);
 
   if (timing.active) $("timing-marker").style.left = `${markerPos(now) * 100}%`;
@@ -876,39 +968,18 @@ function renderLoop() {
   requestAnimationFrame(renderLoop);
 }
 
-function drawTracks(ctx, g) {
+/** Small floating tag above each person's head (no boxes). */
+function drawTags(ctx) {
   if (game.rotating) return;
   const now = Date.now();
   ctx.textAlign = "center";
   ctx.direction = "rtl";
   for (const t of game.tracks) {
-    const face = toScreen(t.box, g);
-    ctx.globalAlpha = t.visible ? 1 : 0.45;
-    if (t.kind === "scan") {
-      // Scanning brackets: not a target yet.
-      const L = Math.max(8, face.w * 0.22);
-      ctx.strokeStyle = "rgba(255,255,255,0.55)";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      for (const [x, y, dx, dy] of [[face.x, face.y, 1, 1], [face.x + face.w, face.y, -1, 1], [face.x, face.y + face.h, 1, -1], [face.x + face.w, face.y + face.h, -1, -1]]) {
-        ctx.moveTo(x + dx * L, y); ctx.lineTo(x, y); ctx.lineTo(x, y + dy * L);
-      }
-      ctx.stroke();
-      continue;
-    }
+    if (!t.view || t.ignored || (t.kind !== "player" && t.kind !== "npc")) continue;
     const isPlayer = t.kind === "player";
     const shielded = isPlayer && (game.protectUntil[t.playerId] || 0) > now;
     const dead = !isPlayer && npcAlreadyKilled(t, now);
-    const color = shielded ? "#3c82ff" : isPlayer ? "#ff3b4f" : dead ? "#777" : "#ffb020";
-    const body = toScreen(bodyBox(t.box), g);
-    ctx.strokeStyle = color;
-    ctx.setLineDash([8, 6]);
-    ctx.lineWidth = 2;
-    ctx.strokeRect(body.x, body.y, body.w, body.h);
-    ctx.setLineDash([]);
-    ctx.lineWidth = 3;
-    ctx.strokeRect(face.x, face.y, face.w, face.h);
-
+    const color = shielded ? "#3c82ff" : isPlayer ? "#ff3b4f" : dead ? "#6b6b6b" : "#ffb020";
     let title;
     if (isPlayer) {
       const w = game.wounds[t.playerId];
@@ -917,22 +988,18 @@ function drawTracks(ctx, g) {
     } else {
       title = dead ? "NPC · חוסל" : "NPC";
     }
-    const sub = t.best ? `${t.best.name} ${t.best.sim.toFixed(2)}/${t.best.threshold.toFixed(2)}` : "";
-    const cx = face.x + face.w / 2;
-    const top = Math.max(body.y, 130);
-    ctx.font = "bold 15px -apple-system, sans-serif";
-    const w = Math.max(ctx.measureText(title).width, sub ? ctx.measureText(sub).width * 0.85 : 0) + 16;
-    const h = sub ? 40 : 24;
+    const { x, y } = t.view.label;
+    const ty = Math.max(y - 14, 120);
+    ctx.globalAlpha = t.visible ? 1 : 0.5;
+    ctx.font = "bold 14px -apple-system, sans-serif";
+    const w = ctx.measureText(title).width + 18, h = 24;
     ctx.fillStyle = color;
-    ctx.globalAlpha *= 0.9;
-    ctx.fillRect(cx - w / 2, top - h - 4, w, h);
-    ctx.globalAlpha = t.visible ? 1 : 0.45;
-    ctx.fillStyle = isPlayer || shielded ? "white" : "#1a1200";
-    ctx.fillText(title, cx, top - h + 13);
-    if (sub) {
-      ctx.font = "12px ui-monospace, Menlo, monospace";
-      ctx.fillText(sub, cx, top - 10);
-    }
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, ty - h, w, h, 12);
+    ctx.moveTo(x - 6, ty); ctx.lineTo(x + 6, ty); ctx.lineTo(x, ty + 7);
+    ctx.fill();
+    ctx.fillStyle = isPlayer || shielded || dead ? "white" : "#1a1200";
+    ctx.fillText(title, x, ty - 7);
   }
   ctx.globalAlpha = 1;
 }
@@ -1042,7 +1109,7 @@ function resolveShot() {
   if (target.type === "npc") {
     const t = target.track;
     if (npcAlreadyKilled(t, now)) { play("protected"); showFeedback("כבר חוסל, חפש מישהו אחר", "protected"); return; }
-    if (t.embedding) game.npcKills.push({ emb: t.embedding, at: now });
+    game.npcKills.push({ trackId: t.id, emb: t.embedding, yaw: t.yaw ?? null, at: now });
     play("npcHit");
     setTimeout(() => play("coin"), 250);
     splatter(target.x, target.y, { size: 0.9, count: 22 });

@@ -26,7 +26,12 @@ export const CONFIG = {
   uncertainBand: 0.10,     // just below a threshold = "scanning", not NPC (avoids tagging a player as NPC)
   voteFrames: 5,           // good-quality frames used for the median
   voteMin: 3,              // good frames needed before any tag (player or NPC)
-  identityMemoryMs: 1500,  // keep a tag this long when the face briefly turns away
+  trackMemoryMs: 1500,     // keep a person's tag this long when they briefly disappear
+  npcMinFrames: 2,         // a person must be seen in this many frames before being tagged NPC
+  personMinScore: 0.35,    // YOLO confidence needed to count a person
+  screenMinScore: 0.3,     // YOLO confidence needed to count a TV / laptop / phone
+  screenOverlap: 0.6,      // a face/person this much inside a TV/laptop/phone box is ignored
+  minRealScore: 0.35,      // anti-spoof: faces without a detected body must look real
   ageGate: true,           // reject a match when the estimated age is far off (child vs grandparent)
   maxAgeDiffYears: 15,
   maxAgeDiffRatio: 0.35,
@@ -68,6 +73,8 @@ export const CONFIG = {
   killProtectMs: 30000,       // after a kill, that player can't be hit again by you for 30 s
   npcKillMemoryMs: 90000,     // the same NPC can't give points again for 90 s
   npcSameSim: 0.45,
+  npcSameDirectionDeg: 6,
+  ignoreZoneDeg: 7,           // spots the player marked as a screen/picture are ignored in this radius     // an NPC killed in (almost) the same direction counts as the same one
 
   // --- shooting: timing bar ---
   timingZoneWidth: 0.10,   // green part of the bar (0.10 = 10%)
