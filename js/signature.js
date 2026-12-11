@@ -1,6 +1,8 @@
-// Face signature: descriptors from enrollment (kept forever) plus a rolling
-// window of recent descriptors added by the automatic face check. Matching uses
-// the closest stored descriptor, so gradual changes (beard, hair) are learned.
+// Face signature:
+//   enrolled — guided selfies (several poses + a farther shot), taken at registration
+//   assisted — photos a friend took of you with the back camera (like in the game)
+//   recent   — rolling window added by the automatic face check on every app open
+// Matching uses the closest stored descriptor.
 
 export function euclidean(a, b) {
   if (!a || !b || a.length !== b.length) return Infinity;
@@ -13,25 +15,33 @@ export function euclidean(a, b) {
 }
 
 export function emptySignature() {
-  return { enrolled: [], recent: [] };
+  return { enrolled: [], assisted: [], recent: [] };
 }
 
 export function isEmpty(sig) {
   return !sig || !sig.enrolled || sig.enrolled.length === 0;
 }
 
+export function allSamples(sig) {
+  if (!sig) return [];
+  return [...(sig.enrolled || []), ...(sig.assisted || []), ...(sig.recent || [])];
+}
+
 /** Smallest distance between `descriptor` and any stored sample. */
 export function distanceTo(sig, descriptor) {
-  if (isEmpty(sig)) return Infinity;
   let best = Infinity;
-  for (const s of [...sig.enrolled, ...sig.recent]) best = Math.min(best, euclidean(s, descriptor));
+  for (const s of allSamples(sig)) best = Math.min(best, euclidean(s, descriptor));
   return best;
 }
 
-/** Returns a new signature with `samples` appended to `recent`, keeping the newest `max`. */
+const keepLast = (arr, max) => arr.slice(Math.max(0, arr.length - max));
+
 export function withRecent(sig, samples, max) {
-  const recent = [...sig.recent, ...samples];
-  return { enrolled: sig.enrolled, recent: recent.slice(Math.max(0, recent.length - max)) };
+  return { ...sig, recent: keepLast([...(sig.recent || []), ...samples], max) };
+}
+
+export function withAssisted(sig, samples, max) {
+  return { ...sig, assisted: keepLast([...(sig.assisted || []), ...samples], max) };
 }
 
 // Firestore can't store nested arrays, so each descriptor is stored as base64 of a Float32Array.

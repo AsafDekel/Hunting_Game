@@ -43,6 +43,7 @@ function playerFromDoc(id, d) {
     lon: typeof d.lon === "number" ? d.lon : null,
     signature: {
       enrolled: (d.signatureEnrolled || []).map(decode).filter(Boolean),
+      assisted: (d.signatureAssisted || []).map(decode).filter(Boolean),
       recent: (d.signatureRecent || []).map(decode).filter(Boolean)
     }
   };
@@ -66,7 +67,8 @@ export async function saveProfile(uid, name) {
 export async function saveSignature(uid, sig) {
   await setDoc(doc(db, "players", uid), {
     signatureEnrolled: sig.enrolled.map(encode),
-    signatureRecent: sig.recent.map(encode),
+    signatureAssisted: (sig.assisted || []).map(encode),
+    signatureRecent: (sig.recent || []).map(encode),
     signatureUpdatedAt: serverTimestamp()
   }, { merge: true });
 }
@@ -88,6 +90,12 @@ export async function recordHit(shooter, target) {
     targetId: target.id, targetName: target.name,
     seen: false, createdAt: serverTimestamp()
   });
+}
+
+/** All hits, for the scoreboard (fine for a handful of test players). */
+export async function fetchAllHits() {
+  const snap = await getDocs(collection(db, "hits"));
+  return snap.docs.map(s => ({ id: s.id, ...s.data() }));
 }
 
 /** Calls onHit({id, shooterName}) for each unseen hit on this player. Returns an unsubscribe function. */

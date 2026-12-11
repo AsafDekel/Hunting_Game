@@ -19,9 +19,26 @@ export function bodyBox(face) {
   return { x: face.x - face.w * 1.25, y: face.y - face.h * 0.3, w: face.w * 3.5, h: face.h * 7 };
 }
 
+export function median(values) {
+  if (!values.length) return Infinity;
+  const s = [...values].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+const center = b => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+
 /**
- * Identifies faces against nearby players and keeps an identity for a short
- * time when the face turns away or detection drops for a moment.
+ * Follows faces from frame to frame and identifies them against nearby players.
+ *
+ * Accuracy measures:
+ *  - Voting: a track remembers its distance to every candidate over the last
+ *    `voteFrames` frames and uses the MEDIAN, so one bad frame (blur, angle)
+ *    doesn't decide. One very close frame (`strongMatchDistance`) is enough.
+ *  - Ambiguity: if two players are almost equally close, nobody is identified.
+ *  - Too far: tiny faces give unreliable descriptors, so they are labelled
+ *    "too far" instead of "not a player".
+ *  - Memory: an identity survives `identityMemoryMs` after the face turns away.
  */
 export class Tracker {
   constructor(cfg) {
@@ -30,59 +47,96 @@ export class Tracker {
     this.nextId = 1;
   }
 
-  /**
-   * @param faces      [{box, descriptor}]
-   * @param candidates nearby players [{id, name, signature}]
-   * @param now        timestamp in ms
-   */
+  _findPrevious(box, used) {
+    let prev = null, best = 0;
+    for (const t of this.tracks) {
+      if (used.has(t.id)) continue;
+      const v = iou(t.box, box);
+      if (v > best) { best = v; prev = t; }
+    }
+    if (best >= 0.2) return prev;
+    // Fast movement: fall back to the nearest center within one face width.
+    const c = center(box);
+    let nearest = null, nd = Infinity;
+    for (const t of this.tracks) {
+      if (used.has(t.id)) continue;
+      const tc = center(t.box);
+      const d = Math.hypot(tc.x - c.x, tc.y - c.y);
+      if (d < nd) { nd = d; nearest = t; }
+    }
+    return nearest && nd < Math.max(box.w, nearest.box.w) ? nearest : null;
+  }
+
   update(faces, candidates, now) {
+    const cfg = this.cfg;
     const used = new Set();
     const next = [];
 
     for (const f of faces) {
-      // Best candidate for this face.
-      let best = null, bestDist = Infinity;
-      for (const c of candidates) {
-        const d = distanceTo(c.signature, f.descriptor);
-        if (d < bestDist) { bestDist = d; best = c; }
-      }
-      const matched = best && bestDist <= this.cfg.matchDistance ? best : null;
-
-      // Same person as in a previous frame?
-      let prev = null, prevIoU = 0;
-      for (const t of this.tracks) {
-        if (used.has(t.id)) continue;
-        const v = iou(t.box, f.box);
-        if (v > prevIoU) { prevIoU = v; prev = t; }
-      }
-      if (prevIoU < 0.2) prev = null;
+      const prev = this._findPrevious(f.box, used);
       if (prev) used.add(prev.id);
 
+      const tooSmall = f.box.w < cfg.minFacePx;
+      const history = {};
+      if (prev) for (const [id, arr] of Object.entries(prev.history)) history[id] = [...arr];
+
+      // Distances this frame.
+      const frame = [];
+      if (!tooSmall) {
+        for (const c of candidates) {
+          const d = distanceTo(c.signature, f.descriptor);
+          frame.push({ c, d });
+          const h = history[c.id] || (history[c.id] = []);
+          h.push(d);
+          if (h.length > cfg.voteFrames) h.shift();
+        }
+      }
+      frame.sort((a, b) => a.d - b.d);
+
+      // Median over recent frames, per candidate.
+      const voted = candidates
+        .map(c => ({ c, med: median(history[c.id] || []), n: (history[c.id] || []).length }))
+        .filter(v => v.n > 0)
+        .sort((a, b) => a.med - b.med);
+
+      let matched = null;
+      const clearOf = (list, key, best) => list.length < 2 || list[1][key] - best[key] >= cfg.ambiguityMargin;
+      if (frame.length && frame[0].d <= cfg.strongMatchDistance && clearOf(frame, "d", frame[0])) {
+        matched = frame[0].c;
+      } else if (voted.length && voted[0].n >= 2 && voted[0].med <= cfg.matchDistance && clearOf(voted, "med", voted[0])) {
+        matched = voted[0].c;
+      }
+
+      const shown = voted[0] || null;
       const track = {
         id: prev ? prev.id : this.nextId++,
         box: f.box,
         visible: true,
+        tooSmall,
         lastSeen: now,
-        bestName: best ? best.name : null,
-        bestDist: Number.isFinite(bestDist) ? bestDist : null,
-        playerId: null, name: null, identifiedAt: null
+        history,
+        bestName: shown ? shown.c.name : null,
+        bestDist: shown ? shown.med : null,
+        playerId: null, name: null, identifiedAt: null,
+        newlyIdentified: false
       };
       if (matched) {
         track.playerId = matched.id;
         track.name = matched.name;
         track.identifiedAt = now;
-      } else if (prev && prev.playerId && now - prev.identifiedAt < this.cfg.identityMemoryMs) {
+      } else if (prev && prev.playerId && now - prev.identifiedAt < cfg.identityMemoryMs) {
         track.playerId = prev.playerId;
         track.name = prev.name;
         track.identifiedAt = prev.identifiedAt;
       }
+      track.newlyIdentified = !!track.playerId && (!prev || prev.playerId !== track.playerId);
       next.push(track);
     }
 
     // Identified people whose face vanished for a moment stay as "ghosts".
     for (const t of this.tracks) {
-      if (!used.has(t.id) && t.playerId && now - t.lastSeen < this.cfg.identityMemoryMs) {
-        next.push({ ...t, visible: false });
+      if (!used.has(t.id) && t.playerId && now - t.lastSeen < cfg.identityMemoryMs) {
+        next.push({ ...t, visible: false, newlyIdentified: false });
       }
     }
 

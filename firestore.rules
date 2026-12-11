@@ -14,10 +14,8 @@ service cloud.firestore {
       allow create: if request.auth != null
                     && request.resource.data.shooterId == request.auth.uid
                     && request.resource.data.seen == false;
-      // Shooter and target can read the hit.
-      allow read: if request.auth != null
-                  && (resource.data.targetId == request.auth.uid
-                      || resource.data.shooterId == request.auth.uid);
+      // Any signed-in player can read hits (needed for the scoreboard).
+      allow read: if request.auth != null;
       // The target may only flip "seen".
       allow update: if request.auth != null
                     && resource.data.targetId == request.auth.uid

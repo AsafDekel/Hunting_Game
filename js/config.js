@@ -1,6 +1,5 @@
 // =====================================================================
-// 1) Paste your Firebase web config here (Firebase console → Project
-//    settings → Your apps → Web app → "SDK setup and configuration" → Config).
+// 1) Firebase web config (Firebase console → Project settings → Your apps).
 //    These values are not secret; security comes from firestore.rules.
 // =====================================================================
 export const firebaseConfig = {
@@ -13,28 +12,41 @@ export const firebaseConfig = {
 };
 
 // =====================================================================
-// 2) Game tuning. Face distances: 0 = identical; the same person is
+// 2) Game tuning. Face distance: 0 = identical. The same person is
 //    usually below ~0.5, different people usually above ~0.6.
 //    Calibrate with the numbers shown in the game (see README).
 // =====================================================================
 export const CONFIG = {
-  matchDistance: 0.5,        // a face at or below this distance = known player
-  updateDistance: 0.42,      // stricter: needed before a selfie may update YOUR signature
+  // --- recognition ---
+  matchDistance: 0.55,        // identify when the MEDIAN of the last frames is at/below this
+  strongMatchDistance: 0.45,  // ...or immediately when a single frame is this close
+  voteFrames: 5,              // how many recent frames are used for the median
+  ambiguityMargin: 0.04,      // two players this close in distance = "not sure", no identification
+  minFacePx: 36,              // smaller faces (in camera pixels) are "too far" to identify
+  updateDistance: 0.42,       // a selfie may update YOUR signature only if this close
+  assistMaxDistance: 0.75,    // friend-assisted photos must be at least this similar to you
 
-  nearbyRadiusMeters: 100,   // GPS radius for "nearby" players
-  candidateRefreshMs: 15000, // how often the game reloads nearby players
+  // --- detection ---
+  enrollDetectorInputSize: 320,
+  gameDetectorInputSize: 416, // larger = finds smaller/farther faces, a bit slower
 
-  identityMemoryMs: 2000,    // keep a player's identity this long after the face turns away
-  shotCooldownMs: 800,
-
-  enrollSamples: 5,
+  // --- enrollment ---
+  poseStepTimeoutMs: 7000,    // if a pose isn't detected in time, accept any good sample
+  assistSamples: 8,
+  maxAssistedSamples: 16,
   refreshSamples: 3,
   maxRecentSamples: 10,
-  faceCheckIntervalMs: 10 * 60 * 1000, // automatic face check at most every 10 minutes
+  faceCheckIntervalMs: 10 * 60 * 1000,
   faceCheckTimeoutMs: 12000,
 
-  locationUploadMinMs: 30000,
-  locationUploadMinMeters: 5,
+  // --- game ---
+  nearbyRadiusMeters: 100,
+  candidateRefreshMs: 15000,
+  identityMemoryMs: 2000,
+  shotCooldownMs: 800,
+  protectMs: 10000,           // after you hit someone, you can't hit them again for 10 s
 
-  detectorInputSize: 320     // 224 = faster, 416 = detects smaller/farther faces
+  // --- location ---
+  locationUploadMinMs: 30000,
+  locationUploadMinMeters: 5
 };

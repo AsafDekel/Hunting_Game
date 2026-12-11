@@ -1,7 +1,14 @@
 import * as faceapi from "../vendor/face-api.esm.js";
-import { CONFIG } from "./config.js";
 
-let options = null;
+let ready = false;
+const optionsCache = new Map();
+
+function detectorOptions(inputSize) {
+  if (!optionsCache.has(inputSize)) {
+    optionsCache.set(inputSize, new faceapi.TinyFaceDetectorOptions({ inputSize, scoreThreshold: 0.45 }));
+  }
+  return optionsCache.get(inputSize);
+}
 
 /** Loads the three models (about 7 MB, cached by the browser after the first time). */
 export async function loadModels(onProgress) {
@@ -14,17 +21,39 @@ export async function loadModels(onProgress) {
   await faceapi.nets.faceLandmark68Net.loadFromUri(url);
   onProgress?.("מודל זיהוי פנים");
   await faceapi.nets.faceRecognitionNet.loadFromUri(url);
-  options = new faceapi.TinyFaceDetectorOptions({ inputSize: CONFIG.detectorInputSize, scoreThreshold: 0.5 });
+  ready = true;
 }
 
-/** Returns [{box: {x, y, w, h} in video pixels, descriptor: number[128]}]. */
-export async function detectFaces(video) {
-  if (!options || !video || video.readyState < 2 || !video.videoWidth) return [];
-  const results = await faceapi.detectAllFaces(video, options).withFaceLandmarks().withFaceDescriptors();
-  return results.map(r => ({
-    box: { x: r.detection.box.x, y: r.detection.box.y, w: r.detection.box.width, h: r.detection.box.height },
-    descriptor: Array.from(r.descriptor)
-  }));
+/** Head pose from the 68 landmarks, relative to the distance between the eyes.
+ *  yaw: left/right turn (≈0 when looking straight), pitch: chin up (smaller) / down (bigger). */
+function poseFrom(pts) {
+  const avg = (a, b) => {
+    let x = 0, y = 0;
+    for (let i = a; i <= b; i++) { x += pts[i].x; y += pts[i].y; }
+    const n = b - a + 1;
+    return { x: x / n, y: y / n };
+  };
+  const le = avg(36, 41), re = avg(42, 47), nose = pts[30];
+  const mid = { x: (le.x + re.x) / 2, y: (le.y + re.y) / 2 };
+  const eyeDist = Math.hypot(re.x - le.x, re.y - le.y) || 1;
+  return { yaw: (nose.x - mid.x) / eyeDist, pitch: (nose.y - mid.y) / eyeDist };
+}
+
+/** Returns [{box: {x, y, w, h} in video pixels, descriptor: number[128], pose: {yaw, pitch}}]. */
+export async function detectFaces(video, inputSize = 320) {
+  if (!ready || !video || video.readyState < 2 || !video.videoWidth) return [];
+  const results = await faceapi
+    .detectAllFaces(video, detectorOptions(inputSize))
+    .withFaceLandmarks()
+    .withFaceDescriptors();
+  return results.map(r => {
+    const b = r.detection.box;
+    return {
+      box: { x: b.x, y: b.y, w: b.width, h: b.height },
+      descriptor: Array.from(r.descriptor),
+      pose: poseFrom(r.landmarks.positions)
+    };
+  });
 }
 
 /** facing: "user" (front) or "environment" (back). */

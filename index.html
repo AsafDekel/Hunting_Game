@@ -30,7 +30,7 @@
 
   <section id="screen-profile" class="screen center" hidden>
     <div class="logo"><span class="ring"></span>FaceTag</div>
-    <p class="muted">כל מי שנרשם הוא חלק מהמשחק, גם כשהאתר סגור. בשלב הבא נצלם את הפנים שלך כדי שאחרים יוכלו לזהות אותך, ונבקש גישה למיקום כדי לדעת מי נמצא לידך.</p>
+    <p class="muted">כל מי שנרשם הוא חלק מהמשחק, גם כשהאתר סגור. בשלב הבא נצלם את הפנים שלך מכמה זוויות כדי שאחרים יוכלו לזהות אותך, ונבקש גישה למיקום כדי לדעת מי נמצא לידך.</p>
     <form id="profile-form" class="stack">
       <input id="profile-name" placeholder="איך קוראים לך?" autocomplete="off" maxlength="30" required>
       <button class="primary" type="submit">המשך</button>
@@ -39,7 +39,8 @@
 
   <section id="screen-capture" class="screen center" hidden>
     <h2 id="capture-title"></h2>
-    <p id="capture-sub" class="muted"></p>
+    <p id="capture-step" class="step-label"></p>
+    <p id="capture-sub" class="big-instruction"></p>
     <div class="selfie"><video id="capture-video" playsinline muted autoplay></video></div>
     <p id="capture-msg" class="msg"></p>
     <progress id="capture-progress" max="5" value="0"></progress>
@@ -58,20 +59,35 @@
         <span class="switch"></span>
         <span>אני זמין כמטרה</span>
       </label>
+      <label class="toggle">
+        <input type="checkbox" id="home-sound">
+        <span class="switch"></span>
+        <span>צלילים</span>
+      </label>
+    </div>
+
+    <div class="card">
+      <h3>התוצאות שלי</h3>
+      <div class="stats-row">
+        <div class="stat"><div id="stat-given" class="stat-num">–</div><div class="muted">פגעתי</div></div>
+        <div class="stat"><div id="stat-taken" class="stat-num">–</div><div class="muted">נפגעתי</div></div>
+      </div>
+      <button id="btn-scores" class="secondary">טבלת שחקנים</button>
+    </div>
+
+    <button id="btn-play" class="primary big">התחל לשחק</button>
+
+    <div class="card">
+      <h3>זיהוי הפנים שלי</h3>
+      <p id="home-signature" class="muted"></p>
+      <button id="btn-assist" class="secondary">שפר זיהוי: חבר מצלם אותי</button>
+      <button id="btn-reenroll" class="link">רישום פנים מחדש</button>
     </div>
 
     <div class="card">
       <h3>מיקום</h3>
       <p id="home-location" class="muted"></p>
     </div>
-
-    <div class="card">
-      <h3>חתימת פנים</h3>
-      <p id="home-signature" class="muted"></p>
-      <button id="btn-reenroll" class="secondary">רישום פנים מחדש</button>
-    </div>
-
-    <button id="btn-play" class="primary big">התחל לשחק</button>
 
     <details class="card">
       <summary>כלי בדיקה</summary>
@@ -84,11 +100,22 @@
     </details>
   </section>
 
+  <section id="screen-scores" class="screen" hidden>
+    <div class="row-between">
+      <h2>טבלת שחקנים</h2>
+      <button id="btn-scores-back" class="secondary">חזרה</button>
+    </div>
+    <table class="scores">
+      <thead><tr><th>#</th><th>שחקן</th><th>פגע</th><th>נפגע</th></tr></thead>
+      <tbody id="scores-body"></tbody>
+    </table>
+  </section>
+
   <section id="screen-game" class="screen game" hidden dir="ltr">
     <video id="game-video" playsinline muted autoplay></video>
     <canvas id="game-canvas"></canvas>
     <div id="game-flash" class="flash-layer"></div>
-    <div class="crosshair"></div>
+    <div id="crosshair" class="crosshair"></div>
     <div class="hud">
       <button id="btn-exit" class="icon" aria-label="יציאה">✕</button>
       <div class="stats" dir="rtl">
