@@ -18,7 +18,7 @@ export const firebaseConfig = {
 // =====================================================================
 export const CONFIG = {
   // --- recognition ---
-  signatureModel: "arcface-w600k-mbf-v1", // changing the model forces everyone to re-register
+  signatureModel: "arcface-w600k-mbf-v2", // changing the model forces everyone to re-register
   matchSim: 0.40,          // minimum median similarity to identify a player
   impostorGap: 0.15,       // a player's threshold is raised to (closest other player + this)
   maxPlayerThreshold: 0.60,
@@ -39,15 +39,18 @@ export const CONFIG = {
   maxEmbedPerFrame: 3,
 
   // --- registration ---
-  selfieSteps: [
-    { key: "front", text: "הסתכל ישר למצלמה", count: 3 },
-    { key: "side1", text: "סובב את הראש קצת לצד אחד", count: 2 },
-    { key: "side2", text: "עכשיו קצת לצד השני", count: 2 },
-    { key: "tilt1", text: "הרם קצת את הסנטר", count: 1 },
-    { key: "tilt2", text: "הורד קצת את הסנטר", count: 1 },
-    { key: "far",   text: "עכשיו הרחק את הטלפון, יד ישרה", count: 2 }
+  minSharpness: 40,        // below = motion blur ("move slower")
+  minBrightness: 70,       // below = too dark
+  maxBrightness: 235,
+  enrollSectors: 12,       // directions around the ring
+  enrollSectorsNeeded: 9,
+  enrollCenterSamples: 3,
+  enrollFarSamples: 2,
+  assistBands: [           // friend photos at three distances (meters)
+    { key: "near", label: "קרוב", min: 0.6, max: 1.6, count: 3 },
+    { key: "mid",  label: "בינוני", min: 1.6, max: 2.6, count: 3 },
+    { key: "far",  label: "רחוק", min: 2.6, max: 4.5, count: 2 }
   ],
-  poseStepTimeoutMs: 7000,
   assistSamples: 8,        // friend photos (mandatory)
   assistMinSim: 0.35,      // a friend photo must resemble your selfies at least this much
   maxAssistedSamples: 12,
@@ -73,8 +76,11 @@ export const CONFIG = {
   attemptCooldownMs: 400,
 
   // --- AR world ---
-  cameraVfovDeg: 60,
+  cameraVfovDeg: 68,          // iPhone main camera, portrait video
+  defaultCameraHeight: 1.35,  // meters above the floor until the player calibrates
+  floorCalibDistance: 1.5,    // the player points at the floor this far ahead
   monsterMax: 3,
+  worldClusters: 6,          // small groups of props around the player (not everywhere)
   monsterRespawnMs: [8000, 16000],
 
   // --- game / location ---

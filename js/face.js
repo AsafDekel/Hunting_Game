@@ -1,9 +1,11 @@
 // Face pipeline:
+//   0) Each camera frame is copied ONCE into a canvas; detection and recognition both read
+//      that same canvas (on iPhone, reading the <video> twice can give mismatched pixels).
 //   1) Human (BlazeFace + FaceMesh) finds faces, 468 landmarks and head pose; FaceRes estimates age.
 //   2) A quality gate keeps only faces that are big enough, confident and roughly frontal.
-//   3) The face is aligned to the standard 112×112 ArcFace layout using 5 landmarks
-//      (eyes, nose tip, mouth corners) and embedded with InsightFace "w600k_mbf" (ArcFace,
-//      MobileFaceNet backbone) via ONNX Runtime Web.
+//   3) The face is aligned to the standard 112×112 ArcFace layout using 5 landmarks and embedded
+//      with InsightFace "w600k_mbf" (ArcFace, MobileFaceNet) via ONNX Runtime Web.
+//   We also measure sharpness and brightness of the aligned face for user guidance.
 // Note: InsightFace pretrained models are licensed for non-commercial research use.
 
 import { Human } from "../vendor/human.esm.js";
@@ -49,7 +51,21 @@ export async function loadModels(onProgress) {
   arc = await ort.InferenceSession.create(new URL("../models/w600k_mbf.onnx", import.meta.url).href, { executionProviders: ["wasm"] });
 }
 
-// ---------------------------------------------------------------- alignment
+// ---------------------------------------------------------------- frame grab
+
+const frameCanvas = document.createElement("canvas");
+const frameCtx = frameCanvas.getContext("2d", { willReadFrequently: false });
+
+function grabFrame(video) {
+  const w = video.videoWidth, h = video.videoHeight;
+  const scale = Math.min(1, 1920 / Math.max(w, h));
+  const cw = Math.round(w * scale), ch = Math.round(h * scale);
+  if (frameCanvas.width !== cw || frameCanvas.height !== ch) { frameCanvas.width = cw; frameCanvas.height = ch; }
+  frameCtx.drawImage(video, 0, 0, cw, ch);
+  return { canvas: frameCanvas, scale };
+}
+
+// ---------------------------------------------------------------- alignment + embedding
 
 const ARC_TEMPLATE = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
 const avgPts = (mesh, ids) => {
@@ -58,14 +74,41 @@ const avgPts = (mesh, ids) => {
   return [x / ids.length, y / ids.length];
 };
 function fivePoints(mesh) {
-  // image-left eye, image-right eye, nose tip, mouth corners (camera image is not mirrored)
-  return [avgPts(mesh, [33, 133]), avgPts(mesh, [362, 263]), [mesh[4][0], mesh[4][1]], [mesh[61][0], mesh[61][1]], [mesh[291][0], mesh[291][1]]];
+  // Order by position in the image (left eye, right eye, nose, left/right mouth corner).
+  const eyes = [avgPts(mesh, [33, 133]), avgPts(mesh, [362, 263])].sort((a, b) => a[0] - b[0]);
+  const mouth = [[mesh[61][0], mesh[61][1]], [mesh[291][0], mesh[291][1]]].sort((a, b) => a[0] - b[0]);
+  return [eyes[0], eyes[1], [mesh[4][0], mesh[4][1]], mouth[0], mouth[1]];
 }
 
-const alignCanvas = typeof OffscreenCanvas !== "undefined"
-  ? new OffscreenCanvas(112, 112)
-  : Object.assign(document.createElement("canvas"), { width: 112, height: 112 });
+/** 2D head pose from landmarks in image coordinates: nose offset from the eye midpoint, in eye-distance units. */
+function pose2d(mesh) {
+  const [le, re, nose] = fivePoints(mesh);
+  const mid = [(le[0] + re[0]) / 2, (le[1] + re[1]) / 2];
+  const ipd = Math.hypot(re[0] - le[0], re[1] - le[1]) || 1;
+  return { x: (nose[0] - mid[0]) / ipd, y: (nose[1] - mid[1]) / ipd, ipdPx: ipd };
+}
+
+const alignCanvas = document.createElement("canvas");
+alignCanvas.width = alignCanvas.height = 112;
 const alignCtx = alignCanvas.getContext("2d", { willReadFrequently: true });
+let lastCrop = null;
+
+/** Sharpness (variance of the Laplacian) and mean brightness of the central face area. */
+function cropStats(d) {
+  const g = new Float32Array(112 * 112);
+  for (let i = 0; i < g.length; i++) g[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+  let sum = 0, sum2 = 0, n = 0, bright = 0, bn = 0;
+  for (let y = 24; y < 100; y++) {
+    for (let x = 20; x < 92; x++) {
+      const i = y * 112 + x;
+      const lap = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - 112] - g[i + 112];
+      sum += lap; sum2 += lap * lap; n++;
+      bright += g[i]; bn++;
+    }
+  }
+  const mean = sum / n;
+  return { sharpness: sum2 / n - mean * mean, brightness: bright / bn };
+}
 
 async function embed(source, mesh) {
   const m = similarityTransform(fivePoints(mesh), ARC_TEMPLATE);
@@ -75,7 +118,9 @@ async function embed(source, mesh) {
   alignCtx.setTransform(...m);
   alignCtx.drawImage(source, 0, 0);
   alignCtx.setTransform(1, 0, 0, 1, 0, 0);
-  const d = alignCtx.getImageData(0, 0, 112, 112).data;
+  const img = alignCtx.getImageData(0, 0, 112, 112);
+  lastCrop = img;
+  const d = img.data;
   const N = 112 * 112;
   const t = new Float32Array(3 * N);
   for (let i = 0; i < N; i++) {
@@ -84,42 +129,65 @@ async function embed(source, mesh) {
     t[2 * N + i] = (d[i * 4 + 2] - 127.5) / 127.5;
   }
   const out = await arc.run({ [arc.inputNames[0]]: new ort.Tensor("float32", t, [1, 3, 112, 112]) });
-  return normalize(out[arc.outputNames[0]].data);
+  return { embedding: normalize(out[arc.outputNames[0]].data), ...cropStats(d) };
+}
+
+/** Draws the last aligned face (what the recognizer actually sees) into a canvas. */
+export function drawLastCrop(canvas) {
+  if (!lastCrop || !canvas) return;
+  canvas.width = canvas.height = 112;
+  canvas.getContext("2d").putImageData(lastCrop, 0, 0);
 }
 
 // ---------------------------------------------------------------- detection
 
 const DEG = 180 / Math.PI;
 
-function quality(f, sizePx) {
+function quality(f, sizePx, lim) {
   const a = f.rotation?.angle || {};
   const yaw = (a.yaw || 0) * DEG, pitch = (a.pitch || 0) * DEG, roll = (a.roll || 0) * DEG;
   let reason = "";
   if (!f.mesh || f.mesh.length < 300) reason = "no-mesh";
   else if (sizePx < CONFIG.minFacePx) reason = "small";
   else if ((f.boxScore ?? f.score) < CONFIG.minDetScore || (f.faceScore ?? f.score) < CONFIG.minDetScore) reason = "unsure";
-  else if (Math.abs(yaw) > CONFIG.maxYawDeg || Math.abs(pitch) > CONFIG.maxPitchDeg) reason = "angle";
+  else if (Math.abs(yaw) > lim.maxYawDeg || Math.abs(pitch) > lim.maxPitchDeg) reason = "angle";
   return { ok: !reason, reason, yaw, pitch, roll };
 }
 
 /**
- * Returns faces sorted by size: [{box:{x,y,w,h}, age, quality:{ok, reason, yaw, pitch, roll}, embedding|null}].
+ * Returns faces sorted by size:
+ * [{box:{x,y,w,h} (video pixels), age, quality, pose:{x,y,ipdPx}, embedding|null, sharpness, brightness}]
  * Embeddings are computed only for faces that pass the quality gate (biggest first).
  */
-export async function detectFaces(source, { embedAll = true, maxEmbed = CONFIG.maxEmbedPerFrame } = {}) {
+export async function detectFaces(source, { maxEmbed = CONFIG.maxEmbedPerFrame, maxYawDeg = CONFIG.maxYawDeg, maxPitchDeg = CONFIG.maxPitchDeg } = {}) {
   if (!human || !arc) return [];
-  if (source instanceof HTMLVideoElement && (source.readyState < 2 || !source.videoWidth)) return [];
+  let scale = 1;
+  if (source instanceof HTMLVideoElement) {
+    if (source.readyState < 2 || !source.videoWidth) return [];
+    const g = grabFrame(source);
+    source = g.canvas;
+    scale = g.scale;
+  }
   const res = await human.detect(source);
+  const lim = { maxYawDeg, maxPitchDeg };
   const faces = (res.face || [])
     .map(f => {
       const [x, y, w, h] = f.box;
-      return { raw: f, box: { x, y, w, h }, age: f.age ?? null, quality: quality(f, w), embedding: null };
+      const p = f.mesh && f.mesh.length > 300 ? pose2d(f.mesh) : { x: 0, y: 0, ipdPx: 0 };
+      return {
+        raw: f,
+        box: { x: x / scale, y: y / scale, w: w / scale, h: h / scale },
+        age: f.age ?? null,
+        quality: quality(f, w / scale, lim),
+        pose: { x: p.x, y: p.y, ipdPx: p.ipdPx / scale },
+        embedding: null, sharpness: null, brightness: null
+      };
     })
     .sort((a, b) => b.box.w - a.box.w);
   let n = 0;
   for (const f of faces) {
-    if (!embedAll || !f.quality.ok || n >= maxEmbed) continue;
-    f.embedding = await embed(source, f.raw.mesh);
+    if (!f.quality.ok || n >= maxEmbed) continue;
+    Object.assign(f, await embed(source, f.raw.mesh));
     n++;
   }
   for (const f of faces) delete f.raw;

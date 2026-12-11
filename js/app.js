@@ -1,15 +1,16 @@
 import { CONFIG, firebaseConfig } from "./config.js";
 import * as fb from "./firebase.js";
-import { loadModels, detectFaces, startCamera, stopCamera } from "./face.js";
+import { loadModels, detectFaces, startCamera, stopCamera, drawLastCrop } from "./face.js";
 import { emptySignature, isEmpty, allSamples, simTo, maxCross, withRecent, withAssisted, cosine, median } from "./signature.js";
 import { Tracker, bodyBox, containsPoint, prepareCandidates } from "./tracker.js";
 import { distanceMeters, watchLocation } from "./geo.js";
 import { play, say, unlockAudio } from "./sound.js";
-import { World } from "./world.js";
+import { World3D } from "./world3d.js";
 import { splatter, floatText, drawEffects, clearEffects } from "./effects.js";
 
 const $ = id => document.getElementById(id);
 const rand = (a, b) => a + Math.random() * (b - a);
+const TAU = Math.PI * 2;
 
 const state = {
   uid: null,
@@ -143,56 +144,96 @@ $("profile-form").addEventListener("submit", async e => {
 });
 
 // ---------------------------------------------------------------- face capture
-//   selfie  — guided selfies (front camera): straight, both sides, chin up/down, farther away
-//   assist  — MANDATORY: a friend photographs you with the back camera from 1–3 m
-//   refresh — automatic quick check on app open (adds a selfie only if it clearly matches)
+// Modes:
+//   selfie  — like Face ID: face in the oval, slowly roll the head in a circle until the ring is
+//             green, then hold the phone farther away.
+//   assist  — MANDATORY: a friend photographs you with the back camera at three distances.
+//   refresh — quick automatic check on app open (adds samples only if they clearly match).
 
-const capture = {
-  mode: null, steps: [], stepIndex: 0, stepCount: 0, stepStarted: 0, running: false,
-  samples: [], ages: [], lastSample: 0, deadline: 0, base: null, fronts: [], sign1: 0, sign2: 0, others: []
+const INTROS = {
+  selfie: {
+    title: "רישום פנים: צילום עצמי",
+    steps: [
+      "החזק את הטלפון מול הפנים, בגובה העיניים, במרחק של יד כפופה.",
+      "הכנס את הפנים לאליפסה.",
+      "סובב את הראש לאט במעגל, כמו ב-Face ID, עד שכל הסימונים מסביב ירוקים.",
+      "בסוף: הרחק את הטלפון עד שהפנים בתוך האליפסה הקטנה."
+    ],
+    tip: "טיפ: מקום מואר עם אור מלפנים, לא מאחור. בלי כובע או משקפי שמש. לאט עדיף על מהר."
+  },
+  assist: {
+    title: "שלב 2 (חובה): חבר מצלם אותך",
+    steps: [
+      "תן את הטלפון לחבר. הוא יצלם אותך במצלמה האחורית, כמו שהמשחק רואה אותך.",
+      "חבר: עמוד מול {name} והחזק את הטלפון יציב, בגובה הפנים שלו.",
+      "{name}: הסתכל לכיוון הטלפון והזז לאט את הראש קצת לצדדים.",
+      "חבר: צלם משלושה מרחקים: קרוב (מטר), בינוני (2 מטר), רחוק (3 מטר). הכיתוב על המסך יגיד מתי להתקרב ומתי להתרחק."
+    ],
+    tip: "השלב הזה מלמד את המשחק איך {name} נראה מרחוק ובמצלמה האחורית. בלעדיו אי אפשר לשחק."
+  }
 };
-const totalNeeded = () => capture.steps.reduce((n, s) => n + s.count, 0);
-const currentStep = () => capture.steps[capture.stepIndex];
 
-function renderCaptureStep() {
-  const step = currentStep();
-  $("capture-step").textContent = capture.steps.length > 1 ? `שלב ${Math.min(capture.stepIndex + 1, capture.steps.length)} מתוך ${capture.steps.length}` : "";
-  $("capture-sub").textContent = step ? step.text : "";
-  $("capture-progress").max = totalNeeded();
-  $("capture-progress").value = capture.samples.length;
+const cap = {
+  mode: null, running: false, phase: null, samples: [], ages: [], center: [], base: null, baseRatio: 0,
+  sectors: new Set(), far: 0, bands: {}, bandLast: {}, lastSampleAt: 0, others: [], deadline: 0, startedAt: 0,
+  flash: null, faces: [], dir: null, upgraded: false
+};
+
+const fillName = t => t.replaceAll("{name}", state.me?.name || "השחקן");
+
+function startCapture(mode, opts = {}) {
+  cap.mode = mode;
+  cap.running = false;
+  cap.upgraded = !!opts.upgraded;
+  show("capture");
+  $("capture-live").hidden = true;
+  $("capture-intro").hidden = true;
+  stopCamera($("capture-video"));
+  if (mode === "refresh") return beginLive();
+
+  const intro = INTROS[mode];
+  $("intro-title").textContent = mode === "selfie" && cap.upgraded ? "שדרגנו את הזיהוי: צריך להירשם מחדש" : intro.title;
+  $("intro-steps").innerHTML = "";
+  for (const st of intro.steps) {
+    const li = document.createElement("li");
+    li.textContent = fillName(st);
+    $("intro-steps").appendChild(li);
+  }
+  $("intro-tip").textContent = fillName(intro.tip);
+  const firstSelfie = mode === "selfie" && !currentModel(state.me.signature);
+  $("btn-intro-later").hidden = firstSelfie;
+  $("btn-intro-later").textContent = mode === "assist" ? "אין חבר כרגע, אחר כך" : "ביטול";
+  $("capture-intro").hidden = false;
 }
 
-async function startCapture(mode, opts = {}) {
-  const steps =
-    mode === "selfie" ? CONFIG.selfieSteps :
-    mode === "assist" ? [{ key: "assist", text: "חבר: עמוד 1 עד 3 מטרים ממנו וצלם אותו. בקש ממנו להסתכל לכיוון הטלפון ולהזיז מעט את הראש.", count: CONFIG.assistSamples }] :
-    [{ key: "refresh", text: "הסתכל למצלמה", count: CONFIG.refreshSamples }];
-  Object.assign(capture, {
-    mode, steps, stepIndex: 0, stepCount: 0, stepStarted: Date.now(), running: false,
-    samples: [], ages: [], lastSample: 0, base: null, fronts: [], sign1: 0, sign2: 0, others: []
-  });
+$("btn-intro-start").onclick = () => { unlockAudio(); beginLive(); };
+$("btn-intro-later").onclick = () => finishCapture(null);
+$("btn-capture-start").onclick = () => beginLive();
+$("btn-capture-skip").onclick = () => finishCapture(null);
 
-  $("capture-title").textContent =
-    mode === "selfie" ? (opts.upgraded ? "שדרגנו את הזיהוי: צריך להירשם מחדש" : "רישום פנים: צילום עצמי") :
-    mode === "assist" ? "רישום פנים: חבר מצלם אותך (חובה)" : "בדיקת פנים מהירה";
+async function beginLive() {
+  const mode = cap.mode;
+  Object.assign(cap, {
+    running: false, phase: mode === "assist" ? "assist" : "center", samples: [], ages: [], center: [], base: null, baseRatio: 0,
+    sectors: new Set(), far: 0, bands: {}, bandLast: {}, lastSampleAt: 0, flash: null, faces: [], dir: null,
+    startedAt: Date.now(), deadline: Date.now() + CONFIG.faceCheckTimeoutMs, others: []
+  });
+  for (const b of CONFIG.assistBands) cap.bands[b.key] = 0;
+  $("capture-intro").hidden = true;
+  $("capture-live").hidden = false;
+  $("capture-title").textContent = mode === "selfie" ? "צילום עצמי" : mode === "assist" ? `צלם את ${state.me.name}` : "בדיקת פנים מהירה";
   $("capture-score").textContent = "";
   $("capture-msg").textContent = "מפעיל מצלמה…";
-  const firstSelfie = mode === "selfie" && !currentModel(state.me.signature);
-  $("btn-capture-skip").hidden = firstSelfie;
-  $("btn-capture-skip").textContent = mode === "refresh" ? "דלג" : mode === "assist" ? "אין חבר כרגע, אחר כך" : "ביטול";
   $("btn-capture-start").hidden = true;
+  $("btn-capture-skip").hidden = mode === "selfie" && !currentModel(state.me.signature);
+  $("btn-capture-skip").textContent = mode === "refresh" ? "דלג" : mode === "assist" ? "אין חבר כרגע, אחר כך" : "ביטול";
   const video = $("capture-video");
   video.classList.toggle("mirror", mode !== "assist");
-  renderCaptureStep();
-  show("capture");
+  renderChips();
 
   if (mode === "assist") {
-    // Other players' signatures: a friend photo must look like you MORE than like anyone else.
-    fb.fetchAllPlayers().then(all => {
-      capture.others = all.filter(p => p.id !== state.uid && currentModel(p.signature));
-    }).catch(() => {});
+    fb.fetchAllPlayers().then(all => { cap.others = all.filter(p => p.id !== state.uid && currentModel(p.signature)); }).catch(() => {});
   }
-
   try {
     await startCamera(video, mode === "assist" ? "environment" : "user");
   } catch (e) {
@@ -201,131 +242,295 @@ async function startCapture(mode, opts = {}) {
     $("btn-capture-start").hidden = false;
     return;
   }
-  capture.running = true;
-  capture.stepStarted = Date.now();
-  capture.deadline = Date.now() + CONFIG.faceCheckTimeoutMs;
+  cap.running = true;
+  cap.startedAt = Date.now();
+  cap.deadline = Date.now() + CONFIG.faceCheckTimeoutMs;
   $("capture-msg").textContent = "";
   captureLoop();
 }
 
-$("btn-capture-start").onclick = () => startCapture(capture.mode);
-$("btn-capture-skip").onclick = () => finishCapture(null);
+function renderChips() {
+  const el = $("capture-chips");
+  el.innerHTML = "";
+  const chip = (text, cls) => { const c = document.createElement("span"); c.className = `chip ${cls}`; c.textContent = text; el.appendChild(c); };
+  if (cap.mode === "selfie") {
+    const order = ["center", "circle", "far"];
+    const idx = order.indexOf(cap.phase);
+    chip(`1. מרכז ${cap.center.length >= CONFIG.enrollCenterSamples ? "✓" : ""}`, idx > 0 ? "done" : "active");
+    chip(`2. מעגל ${cap.sectors.size}/${CONFIG.enrollSectorsNeeded}`, idx > 1 ? "done" : idx === 1 ? "active" : "");
+    chip(`3. מרחק ${cap.far}/${CONFIG.enrollFarSamples}`, idx === 2 ? "active" : "");
+  } else if (cap.mode === "assist") {
+    for (const b of CONFIG.assistBands) {
+      const n = cap.bands[b.key];
+      chip(`${b.label} ${n}/${b.count}`, n >= b.count ? "done" : neededBand()?.key === b.key ? "active" : "");
+    }
+  }
+}
 
 async function captureLoop() {
-  if (!capture.running) return;
-  if (capture.mode === "refresh" && Date.now() > capture.deadline) return finishCapture(null);
-  try {
-    const video = $("capture-video");
-    const faces = await detectFaces(video, { maxEmbed: 1 });
-    if (capture.running) handleCaptureFaces(faces, video);
-  } catch (e) {
-    console.error(e);
-  }
-  if (capture.running) requestAnimationFrame(captureLoop);
-}
-
-const QUALITY_HINT = { small: "קרב קצת", unsure: "לא רואה טוב, נסה אור טוב יותר", angle: "הסתכל יותר לכיוון המצלמה", "no-mesh": "לא רואה טוב" };
-
-function poseHint(step, face, video) {
-  const q = face.quality;
-  const w = face.box.w / video.videoWidth;
-  const timedOut = Date.now() - capture.stepStarted > CONFIG.poseStepTimeoutMs;
-  const base = capture.base;
-  const dYaw = base ? q.yaw - base.yaw : 0;
-  const dPitch = base ? q.pitch - base.pitch : 0;
-  switch (step.key) {
-    case "front":
-      if (w < 0.2) return "קרב את הטלפון לפנים";
-      if (Math.abs(q.yaw) > 10 && !timedOut) return "הסתכל ישר למצלמה";
-      return "";
-    case "side1": return Math.abs(dYaw) < 12 && !timedOut ? "סובב עוד קצת" : "";
-    case "side2": return !timedOut && (Math.abs(dYaw) < 12 || Math.sign(dYaw) === capture.sign1) ? "לצד השני" : "";
-    case "tilt1": return Math.abs(dPitch) < 8 && !timedOut ? "הרם עוד קצת את הסנטר" : "";
-    case "tilt2": return !timedOut && (Math.abs(dPitch) < 8 || Math.sign(dPitch) === capture.sign2) ? "הורד עוד קצת את הסנטר" : "";
-    case "far": {
-      const long = Date.now() - capture.stepStarted > CONFIG.poseStepTimeoutMs * 2;
-      return base && !long && w > base.width * (timedOut ? 0.9 : 0.75) ? "הרחק עוד את הטלפון" : "";
+  while (cap.running) {
+    if (cap.mode === "refresh" && Date.now() > cap.deadline) return finishCapture(null);
+    try {
+      const video = $("capture-video");
+      const selfie = cap.mode !== "assist";
+      const faces = await detectFaces(video, { maxEmbed: 1, maxYawDeg: selfie ? 45 : 35, maxPitchDeg: selfie ? 35 : 28 });
+      if (!cap.running) break;
+      cap.faces = faces;
+      handleCapture(faces, video);
+      drawCaptureOverlay(video);
+      if (faces[0]?.embedding) drawLastCrop($("capture-thumb"));
+    } catch (e) {
+      console.error(e);
+      await new Promise(r => setTimeout(r, 150));
     }
-    case "assist":
-      return ""; // distance is only a recommendation (shown after each photo)
-    case "refresh":
-      return w < 0.18 ? "קרב את הטלפון לפנים" : "";
   }
-  return "";
 }
 
-function handleCaptureFaces(faces, video) {
-  const msg = $("capture-msg");
-  if (faces.length === 0) { msg.textContent = "לא רואה פנים"; return; }
-  if (faces.length > 1) { msg.textContent = "רק אדם אחד בפריים, בבקשה"; return; }
-  const face = faces[0];
-  const step = currentStep();
-  if (!step) return;
-  if (!face.quality.ok || !face.embedding) { msg.textContent = QUALITY_HINT[face.quality.reason] || "לא רואה טוב"; return; }
+// --- geometry: video pixels → capture container (object-fit: cover, optionally mirrored)
+function capGeom(video) {
+  const wrap = $("cam-wrap");
+  const cw = wrap.clientWidth, ch = wrap.clientHeight;
+  const vw = video.videoWidth || 1, vh = video.videoHeight || 1;
+  const scale = Math.max(cw / vw, ch / vh);
+  const ox = (cw - vw * scale) / 2, oy = (ch - vh * scale) / 2;
+  const mirror = cap.mode !== "assist";
+  const toScreen = b => {
+    const x = ox + b.x * scale, w = b.w * scale;
+    return { x: mirror ? cw - x - w : x, y: oy + b.y * scale, w, h: b.h * scale };
+  };
+  return { cw, ch, toScreen, oval: { cx: cw / 2, cy: ch * 0.46, rx: cw * 0.34, ry: ch * 0.34 } };
+}
 
-  const hint = poseHint(step, face, video);
-  if (hint) { msg.textContent = hint; return; }
-  const now = Date.now();
-  if (now - capture.lastSample < (capture.mode === "assist" ? 700 : 400)) return;
+const MSG = {
+  dark: "חשוך מדי: עבור למקום מואר יותר",
+  bright: "יש יותר מדי אור מאחור: הסתובב לכיוון האור",
+  blur: "לאט יותר, ותחזיק את הטלפון יציב",
+  unsure: "לא רואה טוב: נסה אור טוב יותר",
+  small: "קרב את הטלפון"
+};
+function imageIssue(face) {
+  if (!face.embedding) return face.quality.reason === "small" ? MSG.small : face.quality.reason === "unsure" ? MSG.unsure : null;
+  if (face.brightness < CONFIG.minBrightness) return MSG.dark;
+  if (face.brightness > CONFIG.maxBrightness) return MSG.bright;
+  if (face.sharpness < CONFIG.minSharpness) return MSG.blur;
+  return null;
+}
 
-  // Identity checks.
-  if (capture.mode === "selfie" && capture.samples.length) {
-    const s = Math.max(...capture.samples.map(x => cosine(x, face.embedding)));
-    if (s < 0.3) { msg.textContent = "רק אתה בפריים, בבקשה"; return; }
-  }
-  if (capture.mode === "assist") {
-    const mine = simTo(state.me.signature, face.embedding);
-    const other = capture.others.reduce((m, p) => Math.max(m, simTo(p.signature, face.embedding)), -1);
-    $("capture-score").textContent = `דמיון אליך: ${mine.toFixed(2)} (צריך ${CONFIG.assistMinSim})` + (other > -1 ? ` · לאחרים: ${other.toFixed(2)}` : "");
-    if (mine < CONFIG.assistMinSim || mine - other < 0.1) { msg.textContent = "זה לא נראה כמו בעל החשבון. ודא שמצלמים את הנכון."; return; }
-  }
-  if (capture.mode === "refresh") {
-    const s = simTo(state.me.signature, face.embedding);
-    $("capture-score").textContent = `דמיון: ${s.toFixed(2)} (סף ${CONFIG.updateSim})`;
-    if (s < CONFIG.updateSim) { msg.textContent = "לא בטוח שזה אתה, נסה אור טוב יותר"; return; }
-  }
-
-  capture.lastSample = now;
-  capture.samples.push(face.embedding);
-  if (Number.isFinite(face.age)) capture.ages.push(face.age);
-  capture.stepCount++;
+function addSample(face, now) {
+  cap.samples.push(face.embedding);
+  if (Number.isFinite(face.age)) cap.ages.push(face.age);
+  cap.lastSampleAt = now;
+  cap.flash = now;
   play("tick");
-  msg.textContent = capture.mode === "assist" && face.box.w / video.videoWidth > 0.45 ? "מעולה! עדיף לצלם גם קצת יותר מרחוק" : "מעולה!";
+}
 
-  const q = face.quality;
-  if (step.key === "front") {
-    capture.fronts.push({ yaw: q.yaw, pitch: q.pitch, width: face.box.w / video.videoWidth });
-    const n = capture.fronts.length;
-    capture.base = capture.fronts.reduce((a, p) => ({ yaw: a.yaw + p.yaw / n, pitch: a.pitch + p.pitch / n, width: a.width + p.width / n }), { yaw: 0, pitch: 0, width: 0 });
-  }
-  if (step.key === "side1" && capture.base) capture.sign1 = Math.sign(q.yaw - capture.base.yaw) || 1;
-  if (step.key === "tilt1" && capture.base) capture.sign2 = Math.sign(q.pitch - capture.base.pitch) || 1;
+function handleCapture(faces, video) {
+  const msg = t => { $("capture-msg").textContent = t; };
+  const now = Date.now();
+  if (!faces.length) return msg(cap.mode === "assist" ? `לא רואה פנים: כוון את הטלפון אל ${state.me.name}` : "הכנס את הפנים לאליפסה");
+  if (faces.length > 1 && faces[1].box.w > faces[0].box.w * 0.5) return msg(cap.mode === "assist" ? `רק ${state.me.name} בפריים, בבקשה` : "רק פנים אחד בפריים, בבקשה");
+  const face = faces[0];
+  if (cap.mode === "assist") return handleAssist(face, video, now, msg);
 
-  if (capture.stepCount >= step.count) {
-    capture.stepIndex++;
-    capture.stepCount = 0;
-    capture.stepStarted = Date.now();
-  }
-  renderCaptureStep();
+  const g = capGeom(video);
+  const s = g.toScreen(face.box);
+  const cx = s.x + s.w / 2, cy = s.y + s.h / 2;
+  const ratio = s.w / (2 * g.oval.rx);
+  const issue = imageIssue(face);
 
-  if (capture.stepIndex >= capture.steps.length) {
-    const sig = state.me.signature;
-    let result;
-    if (capture.mode === "selfie") {
-      result = { enrolled: capture.samples, assisted: [], recent: [], age: median(capture.ages), model: CONFIG.signatureModel };
-    } else if (capture.mode === "assist") {
-      result = withAssisted(sig, capture.samples, CONFIG.maxAssistedSamples);
-    } else {
-      result = withRecent(sig, capture.samples, CONFIG.maxRecentSamples);
+  if (cap.phase === "center") {
+    if (Math.abs(cx - g.oval.cx) > g.oval.rx * 0.4 || Math.abs(cy - g.oval.cy) > g.oval.ry * 0.4) return msg("מרכז את הפנים בתוך האליפסה");
+    if (ratio < 0.55) return msg("קרב את הטלפון");
+    if (ratio > 1.2) return msg("הרחק קצת את הטלפון");
+    if (Math.abs(face.pose.x) > 0.14 || face.quality.reason === "angle") return msg("הסתכל ישר למצלמה");
+    if (issue) return msg(issue);
+    if (now - cap.lastSampleAt < 250) return;
+    if (cap.mode === "refresh") {
+      const sim = simTo(state.me.signature, face.embedding);
+      $("capture-score").textContent = `דמיון: ${sim.toFixed(2)} (צריך ${CONFIG.updateSim})`;
+      if (sim < CONFIG.updateSim) return msg("לא בטוח שזה אתה, נסה אור טוב יותר");
+      addSample(face, now);
+      cap.center.push({ x: face.pose.x, y: face.pose.y, ratio });
+      if (cap.samples.length >= CONFIG.refreshSamples) {
+        play("done");
+        return finishCapture(withRecent(state.me.signature, cap.samples, CONFIG.maxRecentSamples));
+      }
+      return msg("מעולה, עוד רגע…");
     }
+    addSample(face, now);
+    cap.center.push({ x: face.pose.x, y: face.pose.y, ratio });
+    msg("מעולה, תישאר ככה…");
+    if (cap.center.length >= CONFIG.enrollCenterSamples) {
+      const n = cap.center.length;
+      cap.base = cap.center.reduce((a, p) => ({ x: a.x + p.x / n, y: a.y + p.y / n }), { x: 0, y: 0 });
+      cap.baseRatio = cap.center.reduce((a, p) => a + p.ratio / n, 0);
+      cap.phase = "circle";
+      cap.phaseStarted = now;
+      play("done");
+      msg("עכשיו סובב את הראש לאט במעגל");
+    }
+    renderChips();
+    return;
+  }
+
+  if (cap.phase === "circle") {
+    if (Math.abs(cx - g.oval.cx) > g.oval.rx * 0.7 || Math.abs(cy - g.oval.cy) > g.oval.ry * 0.7) return msg("השאר את הפנים בתוך האליפסה");
+    const rel = { x: -(face.pose.x - cap.base.x), y: face.pose.y - cap.base.y }; // mirrored like the preview
+    const mag = Math.hypot(rel.x, rel.y);
+    cap.dir = mag > 0.06 ? Math.atan2(rel.y, rel.x) : null;
+    if (face.quality.reason === "angle" || mag > 0.95) return msg("לא צריך לסובב כל כך הרבה");
+    if (mag < 0.1) return msg(`סובב את הראש לאט במעגל (${cap.sectors.size}/${CONFIG.enrollSectorsNeeded})`);
+    if (issue) return msg(issue);
+    const sector = Math.floor((((Math.atan2(rel.y, rel.x) + TAU) % TAU) / TAU) * CONFIG.enrollSectors);
+    if (cap.sectors.has(sector)) return msg(`המשך לסובב לאט (${cap.sectors.size}/${CONFIG.enrollSectorsNeeded})`);
+    if (now - cap.lastSampleAt < 120) return;
+    const consistent = Math.max(...cap.samples.slice(0, CONFIG.enrollCenterSamples).map(x => cosine(x, face.embedding)));
+    $("capture-score").textContent = `התאמה: ${consistent.toFixed(2)} · חדות: ${Math.round(face.sharpness)}`;
+    if (consistent < 0.25) return msg("לאט יותר, תן למצלמה להתמקד");
+    addSample(face, now);
+    cap.sectors.add(sector);
+    renderChips();
+    const elapsed = now - cap.phaseStarted;
+    if (cap.sectors.size >= CONFIG.enrollSectorsNeeded || (elapsed > 45000 && cap.sectors.size >= 6)) {
+      cap.phase = "far";
+      cap.phaseStarted = now;
+      cap.dir = null;
+      play("done");
+      renderChips();
+      return msg("מצוין! עכשיו הרחק את הטלפון עד שהפנים בתוך האליפסה הקטנה");
+    }
+    return msg(`יפה! המשך לסובב לאט (${cap.sectors.size}/${CONFIG.enrollSectorsNeeded})`);
+  }
+
+  if (cap.phase === "far") {
+    const target = 0.6;
+    if (ratio > target) return msg("הרחק עוד את הטלפון");
+    if (ratio < 0.28 || face.quality.reason === "small") return msg("קצת יותר קרוב");
+    if (Math.abs(face.pose.x - cap.base.x) > 0.2) return msg("הסתכל ישר למצלמה");
+    if (issue) return msg(issue);
+    if (now - cap.lastSampleAt < 400) return;
+    addSample(face, now);
+    cap.far++;
+    renderChips();
+    if (cap.far >= CONFIG.enrollFarSamples) {
+      play("done");
+      return finishCapture({ enrolled: cap.samples, assisted: [], recent: [], age: median(cap.ages), model: CONFIG.signatureModel });
+    }
+    return msg("מעולה, עוד אחת…");
+  }
+}
+
+// --- friend mode
+function estimateDistance(face, video) {
+  const longSide = Math.max(video.videoWidth, video.videoHeight);
+  const f = (longSide / 2) / Math.tan((CONFIG.cameraVfovDeg * Math.PI) / 360);
+  return face.pose.ipdPx > 0 ? (0.063 * f) / face.pose.ipdPx : Infinity;
+}
+const neededBand = () => CONFIG.assistBands.find(b => cap.bands[b.key] < b.count) || null;
+
+function handleAssist(face, video, now, msg) {
+  const d = estimateDistance(face, video);
+  face.distance = d;
+  const need = neededBand();
+  if (!need) return;
+  const band = CONFIG.assistBands.find(b => d >= b.min && d < b.max);
+  const where = b => b.key === "near" ? "התקרב למרחק של בערך מטר" : b.key === "mid" ? "עמוד במרחק של בערך 2 מטרים" : "התרחק למרחק של בערך 3 מטרים";
+  if (face.quality.reason === "small" || d >= 4.5) return msg("רחוק מדי: התקרב קצת");
+  if (d < 0.6) return msg("קרוב מדי: התרחק קצת");
+  if (!band || cap.bands[band.key] >= band.count) return msg(where(need));
+  if (face.quality.reason === "angle") return msg(`${state.me.name}: הסתכל יותר לכיוון הטלפון`);
+  const issue = imageIssue(face);
+  if (issue) return msg(issue === MSG.blur ? "החזק את הטלפון יציב" : issue);
+  const last = cap.bandLast[band.key];
+  if (last && now - last.at < 600) return;
+  if (last && now - last.at < 1500 && Math.hypot(face.pose.x - last.x, face.pose.y - last.y) < 0.04) return msg(`${state.me.name}: הזז קצת את הראש`);
+
+  const mine = simTo(state.me.signature, face.embedding);
+  const other = cap.others.reduce((m, p) => Math.max(m, simTo(p.signature, face.embedding)), -1);
+  const minSim = band.key === "far" ? CONFIG.assistMinSim - 0.05 : CONFIG.assistMinSim;
+  $("capture-score").textContent = `מרחק ≈ ${d.toFixed(1)} מ׳ · דמיון ל${state.me.name}: ${mine.toFixed(2)}` + (other > -1 ? ` · לאחרים: ${other.toFixed(2)}` : "");
+  if (mine < minSim || mine - other < 0.1) return msg(`זה לא נראה כמו ${state.me.name}. ודא שמצלמים את האדם הנכון.`);
+
+  addSample(face, now);
+  cap.bands[band.key]++;
+  cap.bandLast[band.key] = { at: now, x: face.pose.x, y: face.pose.y };
+  renderChips();
+  const next = neededBand();
+  if (!next) {
     play("done");
-    finishCapture(result);
+    return finishCapture(withAssisted(state.me.signature, cap.samples, CONFIG.maxAssistedSamples));
+  }
+  msg(next.key === band.key ? `מעולה! עוד אחת מאותו מרחק` : `מעולה! עכשיו ${where(next)}`);
+}
+
+// --- overlay drawing
+function drawCaptureOverlay(video) {
+  const canvas = $("capture-overlay");
+  const g = capGeom(video);
+  const dpr = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(g.cw * dpr)) { canvas.width = Math.round(g.cw * dpr); canvas.height = Math.round(g.ch * dpr); }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, g.cw, g.ch);
+  const now = Date.now();
+  const flash = cap.flash && now - cap.flash < 350;
+
+  if (cap.mode === "assist") {
+    for (const f of cap.faces) {
+      const s = g.toScreen(f.box);
+      ctx.strokeStyle = flash ? "#30d158" : f.embedding ? "#ffd60a" : "rgba(255,255,255,0.6)";
+      ctx.lineWidth = flash ? 5 : 3;
+      ctx.strokeRect(s.x, s.y, s.w, s.h);
+      if (Number.isFinite(f.distance)) {
+        ctx.fillStyle = "rgba(0,0,0,0.6)";
+        ctx.fillRect(s.x, s.y - 26, 92, 22);
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 14px -apple-system, sans-serif";
+        ctx.direction = "rtl";
+        ctx.textAlign = "right";
+        ctx.fillText(`${f.distance.toFixed(1)} מטר`, s.x + 86, s.y - 10);
+      }
+    }
+    return;
+  }
+
+  // Dim everything outside the oval.
+  const o = g.oval;
+  const small = cap.phase === "far";
+  ctx.fillStyle = "rgba(13,15,20,0.55)";
+  ctx.beginPath();
+  ctx.rect(0, 0, g.cw, g.ch);
+  ctx.ellipse(o.cx, o.cy, o.rx, o.ry, 0, 0, TAU, true);
+  ctx.fill("evenodd");
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = flash ? "#30d158" : "rgba(255,255,255,0.85)";
+  ctx.beginPath(); ctx.ellipse(o.cx, o.cy, o.rx, o.ry, 0, 0, TAU); ctx.stroke();
+  if (small) {
+    ctx.setLineDash([8, 6]);
+    ctx.strokeStyle = "#ffd60a";
+    ctx.beginPath(); ctx.ellipse(o.cx, o.cy, o.rx * 0.6, o.ry * 0.6, 0, 0, TAU); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  // Tick ring (Face ID style): each sector turns green once captured.
+  const ticks = CONFIG.enrollSectors * 4;
+  for (let i = 0; i < ticks; i++) {
+    const a = (i / ticks) * TAU;
+    const sector = Math.floor((a / TAU) * CONFIG.enrollSectors);
+    const done = cap.sectors.has(sector) || cap.phase === "far";
+    const near = cap.dir !== null && Math.abs(((a - cap.dir + Math.PI * 3) % TAU) - Math.PI) < 0.3;
+    ctx.strokeStyle = done ? "#30d158" : near && cap.phase === "circle" ? "#ffffff" : "rgba(255,255,255,0.28)";
+    ctx.lineWidth = done || near ? 4 : 3;
+    const r1 = 8, r2 = done ? 24 : near ? 22 : 16;
+    ctx.beginPath();
+    ctx.moveTo(o.cx + Math.cos(a) * (o.rx + r1), o.cy + Math.sin(a) * (o.ry + r1));
+    ctx.lineTo(o.cx + Math.cos(a) * (o.rx + r2), o.cy + Math.sin(a) * (o.ry + r2));
+    ctx.stroke();
   }
 }
 
 async function finishCapture(sig) {
-  const mode = capture.mode;
-  capture.running = false;
+  const mode = cap.mode;
+  cap.running = false;
   stopCamera($("capture-video"));
   if (sig) {
     $("capture-msg").textContent = "שומר…";
@@ -471,7 +676,7 @@ async function refreshDebugPlayers() {
 
 // ---------------------------------------------------------------- game
 
-const world = new World(CONFIG);
+const world = new World3D(CONFIG, $("world-canvas"));
 world.onEvent = (name, data) => { if (name === "growl") play("monsterGrowl", data.pan); };
 
 const game = {
@@ -498,6 +703,9 @@ async function startGame() {
   const granted = await orientation;
   await new Promise(r => setTimeout(r, granted ? 600 : 0));
   world.generate(!world.oriented);
+  resizeCanvas();
+  $("floor-calib").hidden = !(world.oriented && !world.calibrated);
+  $("btn-floor").hidden = !world.oriented;
   await refreshCandidates();
   game.refreshTimer = setInterval(refreshCandidates, CONFIG.candidateRefreshMs);
   game.running = true;
@@ -511,6 +719,7 @@ function exitGame() {
   endTiming();
   clearInterval(game.refreshTimer);
   world.stop();
+  $("floor-calib").hidden = true;
   stopCamera($("game-video"));
   const c = $("game-canvas");
   c.getContext("2d").clearRect(0, 0, c.width, c.height);
@@ -518,6 +727,15 @@ function exitGame() {
   showHome();
 }
 $("btn-exit").onclick = exitGame;
+$("btn-floor").onclick = () => { $("floor-calib").hidden = false; };
+$("btn-floor-skip").onclick = () => { $("floor-calib").hidden = true; };
+$("btn-floor-here").onclick = () => {
+  const h = world.calibrateFloor(CONFIG.floorCalibDistance);
+  if (!h) return showFeedback("כוון את הכוונת אל הרצפה", "miss");
+  $("floor-calib").hidden = true;
+  play("done");
+  showFeedback("הרצפה כוילה", "hit");
+};
 
 async function refreshCandidates() {
   try {
@@ -571,6 +789,8 @@ function geometry() {
 const toScreen = (b, g) => ({ x: g.ox + b.x * g.scale, y: g.oy + b.y * g.scale, w: b.w * g.scale, h: b.h * g.scale });
 
 function resizeCanvas() {
+  const v = $("game-video");
+  world.resize(v.clientWidth, v.clientHeight, v.videoWidth, v.videoHeight);
   const c = $("game-canvas");
   const dpr = window.devicePixelRatio || 1;
   c.width = Math.round(c.clientWidth * dpr);
@@ -595,7 +815,7 @@ function targetUnderCrosshair() {
     return { type: t.kind, track: t, x: s.x + s.w / 2, y: s.y + s.h * 0.9 };
   }
   const m = world.monsterAt(g.dw / 2, g.dh / 2);
-  if (m) return { type: "monster", monster: m, x: m.screen.cx, y: m.screen.y + m.screen.h * 0.5 };
+  if (m) return { type: "monster", monster: m, x: m.screen.cx, y: m.screen.cy };
   return null;
 }
 
@@ -607,8 +827,7 @@ function renderLoop() {
   const now = performance.now();
   ctx.clearRect(0, 0, g.dw, g.dh);
 
-  world.update(now);
-  world.draw(ctx, g.dw, g.dh, now, game.tracks.map(t => toScreen(bodyBox(t.box), g)));
+  world.render(now, $("game-video"), game.tracks.map(t => toScreen(bodyBox(t.box), g)));
   drawTracks(ctx, g);
   drawEffects(ctx);
 

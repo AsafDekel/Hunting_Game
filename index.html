@@ -39,15 +39,26 @@
   </section>
 
   <section id="screen-capture" class="screen center" hidden>
-    <h2 id="capture-title"></h2>
-    <p id="capture-step" class="step-label"></p>
-    <p id="capture-sub" class="big-instruction"></p>
-    <div class="selfie"><video id="capture-video" playsinline muted autoplay></video></div>
-    <p id="capture-msg" class="msg"></p>
-    <progress id="capture-progress" max="5" value="0"></progress>
-    <p id="capture-score" class="mono muted"></p>
-    <button id="btn-capture-start" class="primary" hidden>הפעל מצלמה</button>
-    <button id="btn-capture-skip" class="link" hidden>ביטול</button>
+    <div id="capture-intro" class="intro stack">
+      <h2 id="intro-title"></h2>
+      <ol id="intro-steps" class="steps"></ol>
+      <p id="intro-tip" class="muted small-text"></p>
+      <button id="btn-intro-start" class="primary big">התחל</button>
+      <button id="btn-intro-later" class="link" hidden>אחר כך</button>
+    </div>
+    <div id="capture-live" class="stack live" hidden>
+      <h2 id="capture-title"></h2>
+      <div id="capture-chips" class="chips"></div>
+      <div id="cam-wrap" class="cam-wrap">
+        <video id="capture-video" playsinline muted autoplay></video>
+        <canvas id="capture-overlay"></canvas>
+        <div class="thumb-box"><canvas id="capture-thumb"></canvas><span>מה שהזיהוי רואה</span></div>
+      </div>
+      <p id="capture-msg" class="msg big-instruction"></p>
+      <p id="capture-score" class="mono muted"></p>
+      <button id="btn-capture-start" class="primary" hidden>הפעל מצלמה</button>
+      <button id="btn-capture-skip" class="link" hidden>ביטול</button>
+    </div>
   </section>
 
   <section id="screen-home" class="screen" hidden>
@@ -126,6 +137,7 @@
 
   <section id="screen-game" class="screen game" hidden dir="ltr">
     <video id="game-video" playsinline muted autoplay></video>
+    <canvas id="world-canvas"></canvas>
     <canvas id="game-canvas"></canvas>
     <div id="game-flash" class="flash-layer"></div>
     <div id="hurt-layer" class="hurt-layer"></div>
@@ -143,6 +155,14 @@
       <div class="timing-hint" dir="rtl">לחץ שוב כשהסמן על הירוק</div>
     </div>
     <button id="btn-fire" class="fire">אש</button>
+    <button id="btn-floor" class="icon floor-btn" aria-label="כיול רצפה">⌖</button>
+    <div id="floor-calib" class="floor-calib" hidden dir="rtl">
+      <p><b>כיול רצפה</b> (פעם אחת): כוון את הכוונת לנקודה על הרצפה, בערך שני צעדים לפניך, ולחץ.</p>
+      <div class="row-between">
+        <button id="btn-floor-here" class="primary">כאן הרצפה</button>
+        <button id="btn-floor-skip" class="secondary">דלג</button>
+      </div>
+    </div>
   </section>
 
   <div id="hit-modal" class="modal" hidden>

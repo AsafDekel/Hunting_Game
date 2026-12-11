@@ -147,3 +147,24 @@ button:disabled { opacity: .45; }
 .hurt-layer { position: absolute; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 120px 40px rgba(200,0,20,.85); }
 .hurt-layer.on { animation: hurt 1.2s ease-out; }
 @keyframes hurt { 0% { opacity: 1; } 100% { opacity: 0; } }
+
+/* v4: registration */
+.intro { max-width: 440px; text-align: right; }
+.intro h2 { text-align: center; }
+.steps { margin: 0; padding: 0 22px 0 0; display: flex; flex-direction: column; gap: 12px; font-size: 17px; line-height: 1.45; }
+.steps li::marker { color: var(--accent); font-weight: 800; }
+.live { align-items: center; text-align: center; width: 100%; }
+.chips { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.chip { padding: 6px 12px; border-radius: 999px; background: #232733; color: var(--muted); font-size: 13px; font-weight: 600; }
+.chip.active { background: #3a2a10; color: #ffcf7a; box-shadow: 0 0 0 1px #ff9f1a inset; }
+.chip.done { background: #133a22; color: #6cf2a0; }
+.cam-wrap { position: relative; width: min(88vw, 360px); aspect-ratio: 3 / 4; border-radius: 24px; overflow: hidden; background: #000; }
+.cam-wrap video, .cam-wrap canvas#capture-overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cam-wrap video { object-fit: cover; }
+.cam-wrap video.mirror { transform: scaleX(-1); }
+.thumb-box { position: absolute; left: 8px; bottom: 8px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 9px; color: #ddd; background: rgba(0,0,0,.45); padding: 4px; border-radius: 8px; }
+.thumb-box canvas { width: 48px; height: 48px; border-radius: 6px; background: #111; }
+/* v4: game */
+#world-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.floor-btn { position: absolute; right: 16px; bottom: calc(env(safe-area-inset-bottom) + 50px); }
+.floor-calib { position: absolute; left: 16px; right: 16px; top: calc(env(safe-area-inset-top) + 70px); background: rgba(13,15,20,.88); border: 1px solid var(--line); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 12px; color: white; }
