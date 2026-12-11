@@ -677,7 +677,10 @@ async function refreshDebugPlayers() {
 // ---------------------------------------------------------------- game
 
 const world = new World3D(CONFIG, $("world-canvas"));
-world.onEvent = (name, data) => { if (name === "growl") play("monsterGrowl", data.pan); };
+world.onEvent = (name, data) => {
+  if (name === "growl") play("monsterGrowl", data.pan);
+  if (name === "teleport") play("teleport");
+};
 
 const game = {
   running: false, tracker: null, tracks: [], candidates: [], note: "",
@@ -704,8 +707,8 @@ async function startGame() {
   await new Promise(r => setTimeout(r, granted ? 600 : 0));
   world.generate(!world.oriented);
   resizeCanvas();
-  $("floor-calib").hidden = !(world.oriented && !world.calibrated);
-  $("btn-floor").hidden = !world.oriented;
+  $("btn-floor").hidden = false;
+  if (!world.calibrated) openFloorCalib(); else closeFloorCalib(false);
   await refreshCandidates();
   game.refreshTimer = setInterval(refreshCandidates, CONFIG.candidateRefreshMs);
   game.running = true;
@@ -719,7 +722,7 @@ function exitGame() {
   endTiming();
   clearInterval(game.refreshTimer);
   world.stop();
-  $("floor-calib").hidden = true;
+  closeFloorCalib(false);
   stopCamera($("game-video"));
   const c = $("game-canvas");
   c.getContext("2d").clearRect(0, 0, c.width, c.height);
@@ -727,15 +730,36 @@ function exitGame() {
   showHome();
 }
 $("btn-exit").onclick = exitGame;
-$("btn-floor").onclick = () => { $("floor-calib").hidden = false; };
-$("btn-floor-skip").onclick = () => { $("floor-calib").hidden = true; };
-$("btn-floor-here").onclick = () => {
-  const h = world.calibrateFloor(CONFIG.floorCalibDistance);
-  if (!h) return showFeedback("כוון את הכוונת אל הרצפה", "miss");
+// --- floor calibration: standing/sitting preset + drag a grid onto the real floor
+function openFloorCalib() {
+  $("floor-calib").hidden = false;
+  $("screen-game").classList.add("calibrating");
+  world.showGrid(true);
+  renderFloorHeight();
+}
+function closeFloorCalib(save) {
+  if (save) world.setFloorHeight(world.floorHeight, true);
   $("floor-calib").hidden = true;
-  play("done");
-  showFeedback("הרצפה כוילה", "hit");
-};
+  $("screen-game").classList.remove("calibrating");
+  world.showGrid(false);
+}
+function renderFloorHeight() { $("floor-height").textContent = `גובה הטלפון מהרצפה: ${world.floorHeight.toFixed(2)} מ׳`; }
+$("btn-floor").onclick = () => openFloorCalib();
+$("btn-floor-stand").onclick = () => { world.setFloorHeight(CONFIG.standingHeight); renderFloorHeight(); };
+$("btn-floor-sit").onclick = () => { world.setFloorHeight(CONFIG.sittingHeight); renderFloorHeight(); };
+$("btn-floor-save").onclick = () => { closeFloorCalib(true); play("done"); showFeedback("הרצפה נשמרה", "hit"); };
+let floorDrag = null;
+$("screen-game").addEventListener("pointerdown", e => {
+  if ($("floor-calib").hidden || e.target.closest("#floor-calib")) return;
+  floorDrag = { y: e.clientY, h: world.floorHeight };
+});
+$("screen-game").addEventListener("pointermove", e => {
+  if (!floorDrag) return;
+  // drag down = the floor goes down (phone is higher above it)
+  world.setFloorHeight(floorDrag.h + (e.clientY - floorDrag.y) * 0.004);
+  renderFloorHeight();
+});
+window.addEventListener("pointerup", () => { floorDrag = null; });
 
 async function refreshCandidates() {
   try {
@@ -761,8 +785,17 @@ function updateHud() {
 
 async function detectLoop() {
   while (game.running) {
+    // While the phone turns fast, faces are blurry and boxes would lag: pause scanning
+    // (this also keeps the 3D world perfectly smooth during turns).
+    if (world.angularSpeed > CONFIG.fastTurnDegPerSec) {
+      game.rotating = true;
+      await new Promise(r => setTimeout(r, 100));
+      continue;
+    }
+    if (game.rotating) { game.rotating = false; game.tracks = []; }
     try {
-      const faces = await detectFaces($("game-video"));
+      game.frameNo = (game.frameNo || 0) + 1;
+      const faces = await detectFaces($("game-video"), { age: game.frameNo % 4 === 1 });
       if (!game.running) break;
       const now = Date.now();
       game.tracks = game.tracker.update(faces, game.candidates, now);
@@ -771,6 +804,7 @@ async function detectLoop() {
         game.lastTagSound = now;
         play(fresh.some(t => t.kind === "player") ? "scanPlayer" : "scanNpc");
       }
+      await new Promise(r => setTimeout(r, 30)); // give the screen time to draw
     } catch (e) {
       console.error(e);
       await new Promise(r => setTimeout(r, 200));
@@ -807,7 +841,7 @@ function targetUnderCrosshair() {
   const g = geometry();
   const p = { x: (g.dw / 2 - g.ox) / g.scale, y: (g.dh / 2 - g.oy) / g.scale };
   const faceDist = t => Math.hypot(t.box.x + t.box.w / 2 - p.x, t.box.y + t.box.h / 2 - p.y);
-  const t = game.tracks
+  const t = (game.rotating ? [] : game.tracks)
     .filter(t => t.kind !== "scan" && containsPoint(bodyBox(t.box), p))
     .sort((a, b) => faceDist(a) - faceDist(b))[0];
   if (t) {
@@ -843,6 +877,7 @@ function renderLoop() {
 }
 
 function drawTracks(ctx, g) {
+  if (game.rotating) return;
   const now = Date.now();
   ctx.textAlign = "center";
   ctx.direction = "rtl";

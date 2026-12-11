@@ -198,6 +198,10 @@ const SOUNDS = {
     tone({ f: 200, f2: 40, type: "sawtooth", r: 0.8, vol: 0.12, pan });
     for (let i = 0; i < 7; i++) tone({ f: 300 + Math.random() * 700, at: 0.15 + i * 0.09, r: 0.08, vol: 0.06, pan });
   },
+  teleport() {
+    tone({ f: 300, f2: 1400, type: "sine", a: 0.01, r: 0.25, vol: 0.1, wet: 0.6 });
+    noise({ type: "bandpass", f: 3000, f2: 800, q: 3, r: 0.3, vol: 0.08, wet: 0.5 });
+  },
   protected() {
     tone({ f: 220, type: "sine", a: 0.05, h: 0.3, r: 0.3, vol: 0.12, wet: 0.6 });
     tone({ f: 330, type: "sine", a: 0.05, h: 0.3, r: 0.3, vol: 0.08, wet: 0.6 });

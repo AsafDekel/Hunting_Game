@@ -3,8 +3,10 @@
 // How it sits on the real floor (no ARKit in the browser):
 //  - The phone's gyroscope gives the camera's exact rotation, so the virtual floor plane
 //    stays level with the real floor and objects stay in place when you turn.
-//  - The camera height above the floor comes from a quick calibration (point at the floor
-//    ~1.5 m ahead and tap), otherwise a default of 1.35 m.
+//  - The camera height above the floor: standing/sitting preset, fine-tuned by dragging a
+//    visible grid until it sits on the real floor (saved on the phone). Default 1.35 m.
+//  - Orientation is applied every frame with a small delay matching the camera preview
+//    latency, so objects move together with the video instead of ahead of / behind it.
 //  - Objects cast soft shadows onto an invisible "shadow catcher" floor and get contact
 //    shadows, and the scene lighting follows the brightness/colour of the camera image.
 //  - Props stand in small clusters around you (not everywhere) and fade out when a person
@@ -359,6 +361,36 @@ function teeth(n, width, size, y, z, mat) {
 }
 
 const MONSTERS = {
+  jelly() {
+    // Floating jellyfish: hovering creatures hide small floor-height errors.
+    const g = new THREE.Group();
+    const color = pick(["#ff6ad5", "#7ae0ff", "#b388ff"]);
+    const mat = new THREE.MeshPhysicalMaterial({ color, roughness: 0.15, clearcoat: 1, transparent: true, opacity: 0.82, emissive: color, emissiveIntensity: 0.35, side: THREE.DoubleSide });
+    const bell = new THREE.Mesh(new THREE.SphereGeometry(0.26, 40, 20, 0, TAU, 0, Math.PI * 0.55), mat);
+    bell.scale.y = 0.85;
+    const inner = new THREE.Mesh(new THREE.SphereGeometry(0.12, 20, 12), new THREE.MeshStandardMaterial({ color: "#ffffff", emissive: color, emissiveIntensity: 0.9, transparent: true, opacity: 0.7 }));
+    inner.position.y = 0.06;
+    const e1 = eye(0.05, "#1b1b6b"), e2 = eye(0.05, "#1b1b6b");
+    e1.position.set(-0.08, 0.1, 0.2); e2.position.set(0.08, 0.1, 0.2);
+    const holder = new THREE.Group();
+    holder.add(bell, inner, e1, e2);
+    const tentacles = [];
+    const tmat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.4, transparent: true, opacity: 0.8 });
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * TAU;
+      const pivot = new THREE.Group();
+      pivot.position.set(Math.cos(a) * 0.16, -0.01, Math.sin(a) * 0.16);
+      const len = rand(0.35, 0.55);
+      const tent = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.004, len, 6), tmat);
+      tent.position.y = -len / 2;
+      pivot.add(tent);
+      holder.add(pivot);
+      tentacles.push(pivot);
+    }
+    holder.position.y = 1.0;
+    g.add(holder);
+    return { group: g, body: holder, eyes: [e1, e2], mats: [mat], tentacles, height: 1.25, radius: 0.3, hp: 1, hover: true, speed: 0.3 };
+  },
   slime() {
     const g = new THREE.Group();
     const color = pick(["#38d97a", "#29c4d9", "#b4e33d"]);
@@ -465,7 +497,16 @@ export class World3D {
     this.floorHeight = Number(localStorage.getItem(FLOOR_KEY)) || cfg.defaultCameraHeight;
     this.calibrated = !!localStorage.getItem(FLOOR_KEY);
     this._orient = null;
-    this._onOrient = e => { if (e.alpha != null && e.beta != null && e.gamma != null) { this._orient = e; this.oriented = true; } };
+    this._orientBuf = []; // recent samples, for video-latency compensation
+    this.angularSpeed = 0; // degrees per second, smoothed
+    this._onOrient = e => {
+      if (e.alpha == null || e.beta == null || e.gamma == null) return;
+      const s = { alpha: e.alpha, beta: e.beta, gamma: e.gamma, t: performance.now() };
+      this._orientBuf.push(s);
+      if (this._orientBuf.length > 40) this._orientBuf.shift();
+      this._orient = s;
+      this.oriented = true;
+    };
     this._ready = false;
   }
 
@@ -528,8 +569,15 @@ export class World3D {
   }
 
   // ---- orientation → camera rotation (same math as three.js DeviceOrientationControls)
-  _deviceQuaternion(out) {
-    const e = this._orient;
+  /** Orientation sample closest to time t (falls back to the latest). */
+  _sampleAt(t) {
+    const buf = this._orientBuf;
+    for (let i = buf.length - 1; i >= 0; i--) if (buf[i].t <= t) return buf[i];
+    return buf[0] || this._orient;
+  }
+
+  _deviceQuaternion(out, sample) {
+    const e = sample || this._orient;
     const deg = Math.PI / 180;
     const euler = new THREE.Euler(e.beta * deg, e.alpha * deg, -e.gamma * deg, "YXZ");
     out.setFromEuler(euler);
@@ -545,30 +593,35 @@ export class World3D {
     return Math.asin(Math.max(-1, Math.min(1, fwd.y))) * 180 / Math.PI;
   }
 
-  /** Floor calibration: the user points the crosshair at the floor `distance` meters ahead. */
-  calibrateFloor(distance = 1.5) {
-    const pitch = this.pitchDeg();
-    if (pitch > -8) return false; // not pointing at the floor
-    const h = Math.min(2.0, Math.max(0.6, distance * Math.tan(-pitch * Math.PI / 180)));
-    this.floorHeight = h;
-    this.calibrated = true;
-    localStorage.setItem(FLOOR_KEY, String(h));
-    this.camera.position.y = h;
-    this._showRing();
-    return h;
+  /** Camera height above the floor (meters). */
+  setFloorHeight(h, save = false) {
+    this.floorHeight = Math.min(2.0, Math.max(0.4, h));
+    if (this.camera) this.camera.position.y = this.floorHeight;
+    if (save) { localStorage.setItem(FLOOR_KEY, String(this.floorHeight)); this.calibrated = true; }
+    return this.floorHeight;
   }
 
-  _showRing() {
-    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
-    const t = (0 - this.camera.position.y) / fwd.y;
-    if (!(t > 0)) return;
-    const p = this.camera.position.clone().addScaledVector(fwd, t);
-    const ring = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.8), new THREE.MeshBasicMaterial({ map: textures().ring, transparent: true, depthWrite: false }));
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(p.x, 0.01, p.z);
-    ring.userData.born = performance.now();
-    this.scene.add(ring);
-    this._ring = ring;
+  /** Shows a floor grid (used while calibrating). */
+  showGrid(on) {
+    this._init();
+    if (!this._grid) {
+      const g = new THREE.Group();
+      const mat = new THREE.LineBasicMaterial({ color: 0x5affa0, transparent: true, opacity: 0.75 });
+      const pts = [];
+      for (let i = -6; i <= 6; i++) {
+        pts.push(new THREE.Vector3(i * 0.5, 0, -3), new THREE.Vector3(i * 0.5, 0, 3));
+        pts.push(new THREE.Vector3(-3, 0, i * 0.5), new THREE.Vector3(3, 0, i * 0.5));
+      }
+      g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), mat));
+      const disc = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.5, 48), new THREE.MeshBasicMaterial({ color: 0x5affa0, transparent: true, opacity: 0.9, side: THREE.DoubleSide }));
+      disc.rotation.x = -Math.PI / 2;
+      g.add(disc);
+      g.position.y = 0.01;
+      this._grid = g;
+      this.scene.add(g);
+    }
+    this._grid.visible = on;
+    this.gridOn = on;
   }
 
   /** Build the world around the current viewing direction. */
@@ -593,7 +646,7 @@ export class World3D {
       const yaw = fallback ? this.baseYaw + (i === 0 ? -0.22 : 0.22)
         : i === 0 ? this.baseYaw + (Math.random() < 0.5 ? -1 : 1) * rand(0.12, 0.22)
         : this.baseYaw + (i / count) * TAU + rand(-0.3, 0.3);
-      const dist = i === 0 ? rand(3, 4) : rand(2.8, 5.5);
+      const dist = i === 0 ? rand(2.6, 3.4) : rand(2.4, 4.2);
       const group = new THREE.Group();
       make().forEach((obj, k) => {
         obj.position.add(new THREE.Vector3(k === 0 ? 0 : rand(-1, 1) * 0.9, 0, k === 0 ? 0 : rand(-0.6, 0.6)));
@@ -632,16 +685,23 @@ export class World3D {
   }
 
   _spawnMonster(yaw, forcedKind) {
-    const kind = forcedKind || pick(Object.keys(MONSTERS));
+    // Floating monsters are more common: they look right even if the floor height is slightly off.
+    const kind = forcedKind || pick(["puffer", "puffer", "jelly", "jelly", "slime", "slime", "imp"]);
     const m = MONSTERS[kind]();
     m.kind = kind;
     m.id = Math.random().toString(36).slice(2);
-    m.dist = rand(3.2, 6);
     m.yaw = yaw;
     m.homeYaw = yaw;
     m.phase = Math.random() * 10;
     m.hurtAt = -1e9;
     m.dying = 0;
+    m.nextTeleport = performance.now() + rand(6000, 12000);
+    m.nextGaze = 0;
+    m.gazeOffset = 0;
+    m.baseY = m.body.position.y;
+    m.hoverY = m.body.position.y;
+    m.puffColor = m.mats[0]?.color ? "#" + m.mats[0].color.getHexString() : "#ffffff";
+    m.dist = rand(2.6, 4.2);
     m.group.add(contactShadow(m.radius * 1.1));
     shade(m.group);
     m.group.traverse(o => { if (o.isMesh) o.userData.monster = m; });
@@ -693,9 +753,14 @@ export class World3D {
     if (!this._ready) return;
     const t = now / 1000;
     if (this.oriented && this._orient) {
-      this._deviceQuaternion(this._q);
-      this.camera.quaternion.slerp(this._q, 0.45);
+      const prev = this.camera.quaternion.clone();
+      this._deviceQuaternion(this._q, this._sampleAt(now - this.cfg.videoLatencyMs));
+      this.camera.quaternion.slerp(this._q, 0.85);
+      const dt = Math.max(1, now - (this._lastRender || now - 16));
+      const deg = (prev.angleTo(this.camera.quaternion) * 180) / Math.PI;
+      this.angularSpeed += ((deg / dt) * 1000 - this.angularSpeed) * 0.3;
     }
+    this._lastRender = now;
     this.camera.position.y = this.floorHeight;
     this._estimateLight(video, now);
 
@@ -725,51 +790,96 @@ export class World3D {
       const s = this._toScreen(m.group.position);
       this.onEvent?.("growl", { pan: Math.max(-1, Math.min(1, (s.x - this._w / 2) / (this._w / 2))) });
     }
-    if (this._ring) {
-      const age = (now - this._ring.userData.born) / 1500;
-      this._ring.material.opacity = Math.max(0, 1 - age);
-      this._ring.scale.setScalar(1 + age * 0.4);
-      if (age >= 1) { this.scene.remove(this._ring); this._ring = null; }
+    if (this.gridOn && this._grid) {
+      // keep the grid centred a bit in front of where the camera looks
+      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+      fwd.y = 0;
+      if (fwd.lengthSq() > 1e-4) fwd.normalize().multiplyScalar(2.2);
+      this._grid.position.set(fwd.x, 0.01, fwd.z);
     }
+    this._updatePuffs(now);
     this.renderer.render(this.scene, this.camera);
   }
 
   _animateMonster(m, now, t) {
-    const appear = Math.min(1, (now - m.born) / 500);
-    // wander around its home direction, sometimes coming closer
-    m.yaw = m.homeYaw + Math.sin(t * 0.22 * m.speed + m.phase) * (this.fallback ? 0.25 : 0.6);
-    const dist = m.dist + Math.sin(t * 0.3 + m.phase * 2) * 1.2;
-    const x = Math.sin(m.yaw) * dist, z = -Math.cos(m.yaw) * dist;
+    const appear = Math.min(1, (now - m.born) / 450);
+    // Monsters stand still on their spot and occasionally teleport (no sliding over the floor).
+    if (!m.dying && now > m.nextTeleport) {
+      m.teleportAt = now;
+      m.nextTeleport = now + rand(7000, 14000);
+      this._puff(m.group.position.clone().setY(m.height * 0.5), m.puffColor);
+      m.yaw = m.homeYaw + rand(-0.5, 0.5) * (this.fallback ? 0.4 : 1);
+      m.dist = rand(2.6, 4.2);
+      this.onEvent?.("teleport", {});
+    }
+    const x = Math.sin(m.yaw) * m.dist, z = -Math.cos(m.yaw) * m.dist;
     m.group.position.set(x, 0, z);
-    // face the player
-    m.group.rotation.y = Math.atan2(-x, -z);
-    // hop / hover / walk
-    if (m.hover) m.body.position.y = 0.75 + Math.sin(t * 2 + m.phase) * 0.08;
+    // Turn towards a gaze target: mostly the player, sometimes look around.
+    if (now > m.nextGaze) {
+      m.nextGaze = now + rand(1500, 4000);
+      m.gazeOffset = Math.random() < 0.55 ? 0 : rand(-1.2, 1.2);
+    }
+    const targetYaw = Math.atan2(-x, -z) + m.gazeOffset;
+    m.group.rotation.y += (targetYaw - m.group.rotation.y) * 0.06;
+    if (m.hover) m.body.position.y = m.hoverY + Math.sin(t * 2 + m.phase) * 0.08;
     else if (m.hop) {
-      const h = Math.abs(Math.sin(t * 3 + m.phase));
-      m.body.position.y = (m.kind === "slime" ? 0.2 : 0.52) + h * m.hop;
+      const h = Math.abs(Math.sin(t * 2.4 + m.phase));
+      m.body.position.y = m.baseY + h * m.hop;
       m.body.scale.set(1 + (1 - h) * 0.08, 1 - (1 - h) * 0.1, 1 + (1 - h) * 0.08);
     }
     if (m.limbs) for (const l of m.limbs) {
-      l.arm.rotation.x = Math.sin(t * 4 + m.phase + l.s) * 0.6;
-      l.leg.rotation.x = Math.sin(t * 4 + m.phase + (l.s > 0 ? Math.PI : 0)) * 0.4;
+      l.arm.rotation.x = Math.sin(t * 2.5 + m.phase + l.s) * 0.5;
+      l.leg.rotation.x = 0;
     }
-    // eyes look at the camera
-    for (const e of m.eyes) e.lookAt(this.camera.position);
-    // hit flash / death
+    if (m.tentacles) m.tentacles.forEach((tt, i) => { tt.rotation.x = Math.sin(t * 2 + i) * 0.25; tt.rotation.z = Math.cos(t * 1.7 + i) * 0.2; });
+    // eyes: follow the player when looking at him, otherwise straight ahead
+    for (const e of m.eyes) {
+      if (m.gazeOffset === 0) e.lookAt(this.camera.position);
+      else e.rotation.set(0, 0, 0);
+    }
     const hurt = now - m.hurtAt < 200;
     for (const mat of m.mats) {
       if (hurt) { mat.emissive.set("#ff2020"); mat.emissiveIntensity = 1.2; }
       else { mat.emissive.copy(mat.userData.baseE); mat.emissiveIntensity = mat.userData.baseI; }
     }
     let s = appear;
+    const sinceTp = now - (m.teleportAt || -1e9);
+    if (sinceTp < 400) s *= Math.min(1, sinceTp / 400);
     if (m.dying) {
       const k = (now - m.dying) / 450;
       s = Math.max(0.001, 1 - k);
       m.group.rotation.y += k * 6;
       if (k >= 1) { this.root.remove(m.group); this.monsters = this.monsters.filter(x => x !== m); return; }
     }
-    m.group.scale.setScalar(s);
+    m.group.scale.setScalar(Math.max(0.001, s));
+  }
+
+  /** Small particle puff (teleport / death). */
+  _puff(pos, color = "#ffffff") {
+    const n = 26;
+    const geo = new THREE.BufferGeometry();
+    const p = new Float32Array(n * 3), v = [];
+    for (let i = 0; i < n; i++) {
+      p.set([pos.x, pos.y, pos.z], i * 3);
+      v.push(new THREE.Vector3(rand(-1, 1), rand(-0.2, 1.2), rand(-1, 1)).normalize().multiplyScalar(rand(0.6, 1.6)));
+    }
+    geo.setAttribute("position", new THREE.BufferAttribute(p, 3));
+    const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color, size: 0.09, transparent: true, opacity: 0.9, depthWrite: false }));
+    pts.userData = { v, born: performance.now() };
+    this.scene.add(pts);
+    (this._puffs ||= []).push(pts);
+  }
+
+  _updatePuffs(now) {
+    if (!this._puffs) return;
+    for (const pts of [...this._puffs]) {
+      const age = (now - pts.userData.born) / 700;
+      if (age >= 1) { this.scene.remove(pts); this._puffs = this._puffs.filter(x => x !== pts); continue; }
+      const a = pts.geometry.attributes.position;
+      pts.userData.v.forEach((v, i) => { a.setXYZ(i, a.getX(i) + v.x * 0.016, a.getY(i) + v.y * 0.016, a.getZ(i) + v.z * 0.016); });
+      a.needsUpdate = true;
+      pts.material.opacity = 0.9 * (1 - age);
+    }
   }
 
   _toScreen(v) {
@@ -797,6 +907,7 @@ export class World3D {
     const pan = Math.max(-1, Math.min(1, (s.x - this._w / 2) / (this._w / 2)));
     if (m.hp <= 0 && !m.dying) {
       m.dying = now;
+      this._puff(m.group.position.clone().setY(m.height * 0.5), m.puffColor);
       this.lastKillYaw = m.yaw;
       this.nextSpawnAt = Math.max(this.nextSpawnAt, now + rand(...this.cfg.monsterRespawnMs));
       return { killed: true, pan, x: s.x, y: s.y };

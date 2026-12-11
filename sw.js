@@ -1,6 +1,6 @@
 // Keeps the large model files (≈35 MB) on the phone after the first download.
 // Bump CACHE when model or vendor files change.
-const CACHE = "facetag-assets-v4";
+const CACHE = "facetag-assets-v5";
 
 self.addEventListener("install", () => self.skipWaiting());
 

@@ -157,11 +157,15 @@
     <button id="btn-fire" class="fire">אש</button>
     <button id="btn-floor" class="icon floor-btn" aria-label="כיול רצפה">⌖</button>
     <div id="floor-calib" class="floor-calib" hidden dir="rtl">
-      <p><b>כיול רצפה</b> (פעם אחת): כוון את הכוונת לנקודה על הרצפה, בערך שני צעדים לפניך, ולחץ.</p>
-      <div class="row-between">
-        <button id="btn-floor-here" class="primary">כאן הרצפה</button>
-        <button id="btn-floor-skip" class="secondary">דלג</button>
+      <p><b>כיוון רצפה</b>: כדי שהמפלצות והצמחים יעמדו על הרצפה ולא ירחפו.</p>
+      <p class="small-text">1. בחר: אתה עומד או יושב?</p>
+      <div class="row-between gap">
+        <button id="btn-floor-stand" class="secondary">🧍 עומד</button>
+        <button id="btn-floor-sit" class="secondary">🪑 יושב</button>
       </div>
+      <p class="small-text">2. כוון את הטלפון קצת למטה. אם הרשת הירוקה לא יושבת על הרצפה, <b>גרור עם האצבע למעלה או למטה</b> על המסך עד שהיא יושבת.</p>
+      <p id="floor-height" class="mono small-text"></p>
+      <button id="btn-floor-save" class="primary">שמור</button>
     </div>
   </section>
 

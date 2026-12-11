@@ -78,7 +78,10 @@ export const CONFIG = {
   // --- AR world ---
   cameraVfovDeg: 68,          // iPhone main camera, portrait video
   defaultCameraHeight: 1.35,  // meters above the floor until the player calibrates
-  floorCalibDistance: 1.5,    // the player points at the floor this far ahead
+  standingHeight: 1.45,
+  sittingHeight: 1.0,
+  videoLatencyMs: 50,         // camera preview delay; the 3D world is delayed to match
+  fastTurnDegPerSec: 70,      // pause face scanning while the phone turns faster than this
   monsterMax: 3,
   worldClusters: 6,          // small groups of props around the player (not everywhere)
   monsterRespawnMs: [8000, 16000],

@@ -168,3 +168,7 @@ button:disabled { opacity: .45; }
 #world-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .floor-btn { position: absolute; right: 16px; bottom: calc(env(safe-area-inset-bottom) + 50px); }
 .floor-calib { position: absolute; left: 16px; right: 16px; top: calc(env(safe-area-inset-top) + 70px); background: rgba(13,15,20,.88); border: 1px solid var(--line); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 12px; color: white; }
+.row-between.gap { gap: 10px; }
+.row-between.gap > button { flex: 1; }
+.floor-calib .small-text { font-size: 14px; opacity: 1; line-height: 1.45; }
+#screen-game.calibrating .fire, #screen-game.calibrating .crosshair { display: none; }

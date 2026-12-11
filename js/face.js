@@ -9,13 +9,14 @@
 // Note: InsightFace pretrained models are licensed for non-commercial research use.
 
 import { Human } from "../vendor/human.esm.js";
-import * as ort from "../vendor/ort/ort.wasm.min.mjs";
 import { CONFIG } from "./config.js";
 import { normalize } from "./signature.js";
 import { similarityTransform } from "./align.js";
 
 let human = null;
-let arc = null;
+let arc = null; // background worker running ArcFace
+let nextId = 1;
+const pending = new Map();
 
 const humanConfig = {
   modelBasePath: "./models/",
@@ -46,9 +47,25 @@ export async function loadModels(onProgress) {
   human = new Human(humanConfig);
   await human.load();
   onProgress?.("מודל זיהוי פנים (ArcFace)");
-  ort.env.wasm.wasmPaths = new URL("../vendor/ort/", import.meta.url).href;
-  ort.env.wasm.numThreads = 1; // GitHub Pages can't enable multi-threading
-  arc = await ort.InferenceSession.create(new URL("../models/w600k_mbf.onnx", import.meta.url).href, { executionProviders: ["wasm"] });
+  const worker = new Worker(new URL("./arc-worker.js", import.meta.url), { type: "module" });
+  await new Promise((resolve, reject) => {
+    worker.onmessage = e => {
+      const m = e.data;
+      if (m.type === "ready") resolve();
+      else if (m.type === "result") { pending.get(m.id)?.resolve(m.embedding); pending.delete(m.id); }
+      else if (m.type === "error") {
+        if (m.id && pending.has(m.id)) { pending.get(m.id).reject(new Error(m.error)); pending.delete(m.id); }
+        else reject(new Error(m.error));
+      }
+    };
+    worker.onerror = e => reject(new Error(e.message || "worker failed"));
+    worker.postMessage({
+      type: "init",
+      wasmPaths: new URL("../vendor/ort/", import.meta.url).href,
+      modelUrl: new URL("../models/w600k_mbf.onnx", import.meta.url).href
+    });
+  });
+  arc = worker;
 }
 
 // ---------------------------------------------------------------- frame grab
@@ -128,8 +145,13 @@ async function embed(source, mesh) {
     t[N + i] = (d[i * 4 + 1] - 127.5) / 127.5;
     t[2 * N + i] = (d[i * 4 + 2] - 127.5) / 127.5;
   }
-  const out = await arc.run({ [arc.inputNames[0]]: new ort.Tensor("float32", t, [1, 3, 112, 112]) });
-  return { embedding: normalize(out[arc.outputNames[0]].data), ...cropStats(d) };
+  const stats = cropStats(d);
+  const id = nextId++;
+  const emb = await new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    arc.postMessage({ type: "run", id, data: t }, [t.buffer]);
+  });
+  return { embedding: normalize(emb), ...stats };
 }
 
 /** Draws the last aligned face (what the recognizer actually sees) into a canvas. */
@@ -159,7 +181,7 @@ function quality(f, sizePx, lim) {
  * [{box:{x,y,w,h} (video pixels), age, quality, pose:{x,y,ipdPx}, embedding|null, sharpness, brightness}]
  * Embeddings are computed only for faces that pass the quality gate (biggest first).
  */
-export async function detectFaces(source, { maxEmbed = CONFIG.maxEmbedPerFrame, maxYawDeg = CONFIG.maxYawDeg, maxPitchDeg = CONFIG.maxPitchDeg } = {}) {
+export async function detectFaces(source, { maxEmbed = CONFIG.maxEmbedPerFrame, maxYawDeg = CONFIG.maxYawDeg, maxPitchDeg = CONFIG.maxPitchDeg, age = true } = {}) {
   if (!human || !arc) return [];
   let scale = 1;
   if (source instanceof HTMLVideoElement) {
@@ -168,7 +190,8 @@ export async function detectFaces(source, { maxEmbed = CONFIG.maxEmbedPerFrame, 
     source = g.canvas;
     scale = g.scale;
   }
-  const res = await human.detect(source);
+  // Age (FaceRes) is optional per call: the game asks for it only every few frames to save time.
+  const res = await human.detect(source, { face: { description: { enabled: age } } });
   const lim = { maxYawDeg, maxPitchDeg };
   const faces = (res.face || [])
     .map(f => {
