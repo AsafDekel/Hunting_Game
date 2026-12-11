@@ -127,3 +127,23 @@ table.scores tr.me td { color: var(--accent); font-weight: 700; }
 .crosshair.locked { border-color: var(--accent); transform: translate(-50%, -50%) scale(1.15); }
 .crosshair.locked::before, .crosshair.locked::after { background: var(--accent); }
 .feedback.protected { background: rgba(60,130,255,.9); }
+
+/* v3 additions */
+.card.warn { border-color: #ff9f1a; background: #241a0c; }
+.card.warn h3 { color: #ffb64d; }
+button:disabled { opacity: .45; }
+.timing {
+  position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 140px); transform: translateX(-50%);
+  width: min(86vw, 420px); display: flex; flex-direction: column; gap: 6px; align-items: center;
+}
+.timing-bar {
+  position: relative; width: 100%; height: 26px; border-radius: 13px; overflow: hidden;
+  background: linear-gradient(90deg, #6d0b16, #c4142b 50%, #6d0b16); box-shadow: 0 0 0 2px rgba(255,255,255,.8), 0 4px 14px rgba(0,0,0,.5);
+}
+.timing-zone { position: absolute; top: 0; bottom: 0; background: linear-gradient(#5dff8a, #17c64a); box-shadow: 0 0 12px #5dff8a; }
+.timing-marker { position: absolute; top: -4px; bottom: -4px; width: 6px; margin-left: -3px; background: white; border-radius: 3px; box-shadow: 0 0 8px #fff; }
+.timing-hint { color: white; font-weight: 700; text-shadow: 0 1px 3px #000; font-size: 14px; }
+.fire.armed { background: #ff9f1a; box-shadow: 0 0 0 6px rgba(255,159,26,.35), 0 6px 20px rgba(0,0,0,.5); }
+.hurt-layer { position: absolute; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 120px 40px rgba(200,0,20,.85); }
+.hurt-layer.on { animation: hurt 1.2s ease-out; }
+@keyframes hurt { 0% { opacity: 1; } 100% { opacity: 0; } }

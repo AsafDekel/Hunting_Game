@@ -20,6 +20,7 @@
     <div class="logo"><span class="ring"></span>FaceTag</div>
     <div class="spinner"></div>
     <p id="loading-text" class="muted">טוען…</p>
+    <p class="muted small-text">בפעם הראשונה יורדים כ-35MB של מודלים. אחר כך הם נשמרים בטלפון.</p>
   </section>
 
   <section id="screen-error" class="screen center" hidden>
@@ -30,7 +31,7 @@
 
   <section id="screen-profile" class="screen center" hidden>
     <div class="logo"><span class="ring"></span>FaceTag</div>
-    <p class="muted">כל מי שנרשם הוא חלק מהמשחק, גם כשהאתר סגור. בשלב הבא נצלם את הפנים שלך מכמה זוויות כדי שאחרים יוכלו לזהות אותך, ונבקש גישה למיקום כדי לדעת מי נמצא לידך.</p>
+    <p class="muted">כל מי שנרשם הוא חלק מהמשחק, גם כשהאתר סגור. ההרשמה כוללת שני שלבים: צילום עצמי מכמה זוויות, ואחר כך חבר מצלם אותך מרחוק. בלי שני השלבים אי אפשר לשחק.</p>
     <form id="profile-form" class="stack">
       <input id="profile-name" placeholder="איך קוראים לך?" autocomplete="off" maxlength="30" required>
       <button class="primary" type="submit">המשך</button>
@@ -46,11 +47,17 @@
     <progress id="capture-progress" max="5" value="0"></progress>
     <p id="capture-score" class="mono muted"></p>
     <button id="btn-capture-start" class="primary" hidden>הפעל מצלמה</button>
-    <button id="btn-capture-skip" class="link" hidden>דלג</button>
+    <button id="btn-capture-skip" class="link" hidden>ביטול</button>
   </section>
 
   <section id="screen-home" class="screen" hidden>
     <div class="logo small"><span class="ring"></span>FaceTag</div>
+
+    <div id="assist-banner" class="card warn" hidden>
+      <h3>חובה: זיהוי עם חבר</h3>
+      <p>כדי לשחק ולהיות מטרה, חבר צריך לצלם אותך במצלמה האחורית מ-1 עד 3 מטרים. ככה המשחק לומד לזהות אותך כמו שהוא יראה אותך במשחק.</p>
+      <button id="btn-assist-required" class="primary">התחל זיהוי עם חבר</button>
+    </div>
 
     <div class="card">
       <h2 id="home-hello"></h2>
@@ -59,18 +66,14 @@
         <span class="switch"></span>
         <span>אני זמין כמטרה</span>
       </label>
-      <label class="toggle">
-        <input type="checkbox" id="home-sound">
-        <span class="switch"></span>
-        <span>צלילים</span>
-      </label>
     </div>
 
     <div class="card">
       <h3>התוצאות שלי</h3>
       <div class="stats-row">
-        <div class="stat"><div id="stat-given" class="stat-num">–</div><div class="muted">פגעתי</div></div>
-        <div class="stat"><div id="stat-taken" class="stat-num">–</div><div class="muted">נפגעתי</div></div>
+        <div class="stat"><div id="stat-points" class="stat-num">–</div><div class="muted">נקודות</div></div>
+        <div class="stat"><div id="stat-kills" class="stat-num">–</div><div class="muted">חיסולים</div></div>
+        <div class="stat"><div id="stat-deaths" class="stat-num">–</div><div class="muted">חוסלתי</div></div>
       </div>
       <button id="btn-scores" class="secondary">טבלת שחקנים</button>
     </div>
@@ -80,8 +83,18 @@
     <div class="card">
       <h3>זיהוי הפנים שלי</h3>
       <p id="home-signature" class="muted"></p>
-      <button id="btn-assist" class="secondary">שפר זיהוי: חבר מצלם אותי</button>
+      <button id="btn-assist" class="secondary">עוד צילומים עם חבר</button>
       <button id="btn-reenroll" class="link">רישום פנים מחדש</button>
+    </div>
+
+    <div class="card">
+      <h3>איך משחקים</h3>
+      <p class="muted small-text">
+        מכוונים, לוחצים "אש", ובלחיצה השנייה צריך לעצור את הסמן על האזור הירוק.<br>
+        שחקן רשום: 2 פגיעות (לפחות 5 שניות בין פגיעה לפגיעה) = 25 נקודות.<br>
+        NPC (מישהו שלא רשום) או מפלצת = נקודה אחת.<br>
+        המשחק מתייג רק פנים ברורות מזווית טובה. מי שלא מתויג לא שווה נקודות.
+      </p>
     </div>
 
     <div class="card">
@@ -91,7 +104,7 @@
 
     <details class="card">
       <summary>כלי בדיקה</summary>
-      <p class="muted">כל השחקנים במערכת:</p>
+      <p class="muted">כל השחקנים במערכת (סף זיהוי אישי בסוגריים):</p>
       <ul id="debug-players" class="list"></ul>
       <div class="stack">
         <button id="btn-refresh-players" class="secondary">רענן רשימה</button>
@@ -106,7 +119,7 @@
       <button id="btn-scores-back" class="secondary">חזרה</button>
     </div>
     <table class="scores">
-      <thead><tr><th>#</th><th>שחקן</th><th>פגע</th><th>נפגע</th></tr></thead>
+      <thead><tr><th>#</th><th>שחקן</th><th>נקודות</th><th>חיסולים</th><th>חוסל</th></tr></thead>
       <tbody id="scores-body"></tbody>
     </table>
   </section>
@@ -115,23 +128,28 @@
     <video id="game-video" playsinline muted autoplay></video>
     <canvas id="game-canvas"></canvas>
     <div id="game-flash" class="flash-layer"></div>
+    <div id="hurt-layer" class="hurt-layer"></div>
     <div id="crosshair" class="crosshair"></div>
     <div class="hud">
       <button id="btn-exit" class="icon" aria-label="יציאה">✕</button>
       <div class="stats" dir="rtl">
-        <div id="hud-score">פגיעות: 0</div>
+        <div id="hud-score">נקודות: 0</div>
         <div id="hud-nearby" class="small-text"></div>
       </div>
     </div>
     <div id="game-feedback" class="feedback" hidden></div>
+    <div id="timing" class="timing" hidden>
+      <div class="timing-bar"><div id="timing-zone" class="timing-zone"></div><div id="timing-marker" class="timing-marker"></div></div>
+      <div class="timing-hint" dir="rtl">לחץ שוב כשהסמן על הירוק</div>
+    </div>
     <button id="btn-fire" class="fire">אש</button>
   </section>
 
   <div id="hit-modal" class="modal" hidden>
     <div class="modal-box">
-      <h2>נפגעת!</h2>
+      <h2 id="hit-title">נפגעת!</h2>
       <p id="hit-text"></p>
-      <button id="btn-hit-ok" class="primary">אוי</button>
+      <button id="btn-hit-ok" class="primary">הבנתי</button>
     </div>
   </div>
 

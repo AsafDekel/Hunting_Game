@@ -44,7 +44,9 @@ function playerFromDoc(id, d) {
     signature: {
       enrolled: (d.signatureEnrolled || []).map(decode).filter(Boolean),
       assisted: (d.signatureAssisted || []).map(decode).filter(Boolean),
-      recent: (d.signatureRecent || []).map(decode).filter(Boolean)
+      recent: (d.signatureRecent || []).map(decode).filter(Boolean),
+      age: typeof d.signatureAge === "number" ? d.signatureAge : null,
+      model: d.signatureModel || null
     }
   };
 }
@@ -69,6 +71,8 @@ export async function saveSignature(uid, sig) {
     signatureEnrolled: sig.enrolled.map(encode),
     signatureAssisted: (sig.assisted || []).map(encode),
     signatureRecent: (sig.recent || []).map(encode),
+    signatureAge: Number.isFinite(sig.age) ? sig.age : null,
+    signatureModel: sig.model || null,
     signatureUpdatedAt: serverTimestamp()
   }, { merge: true });
 }
@@ -84,11 +88,16 @@ export async function updateLocation(uid, pos) {
   }, { merge: true });
 }
 
-export async function recordHit(shooter, target) {
+/**
+ * Records a scoring event in "hits".
+ * kind: "player-wound" (1st hit, 0 points) | "player-kill" | "npc" | "monster"
+ * target: the player for player events, otherwise null.
+ */
+export async function recordEvent(shooter, kind, points, target = null) {
   await addDoc(collection(db, "hits"), {
     shooterId: shooter.id, shooterName: shooter.name,
-    targetId: target.id, targetName: target.name,
-    seen: false, createdAt: serverTimestamp()
+    targetId: target ? target.id : null, targetName: target ? target.name : null,
+    kind, points, seen: false, createdAt: serverTimestamp()
   });
 }
 
@@ -103,7 +112,10 @@ export function listenForHits(uid, onHit) {
   const q = query(collection(db, "hits"), where("targetId", "==", uid), where("seen", "==", false));
   return onSnapshot(q, snap => {
     snap.docChanges().forEach(ch => {
-      if (ch.type === "added") onHit({ id: ch.doc.id, shooterName: ch.doc.data().shooterName || "מישהו" });
+      if (ch.type === "added") {
+        const d = ch.doc.data();
+        onHit({ id: ch.doc.id, shooterName: d.shooterName || "מישהו", kind: d.kind || "player-kill" });
+      }
     });
   }, err => console.error("hits listener", err));
 }

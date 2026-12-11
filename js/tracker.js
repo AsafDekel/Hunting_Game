@@ -1,6 +1,6 @@
-import { distanceTo } from "./signature.js";
+import { cosine, simTo, normalize, median } from "./signature.js";
 
-// Boxes are {x, y, w, h} in video pixel coordinates.
+// Boxes are {x, y, w, h} in camera pixel coordinates.
 
 export function iou(a, b) {
   const x1 = Math.max(a.x, b.x), y1 = Math.max(a.y, b.y);
@@ -19,26 +19,21 @@ export function bodyBox(face) {
   return { x: face.x - face.w * 1.25, y: face.y - face.h * 0.3, w: face.w * 3.5, h: face.h * 7 };
 }
 
-export function median(values) {
-  if (!values.length) return Infinity;
-  const s = [...values].sort((a, b) => a - b);
-  const m = Math.floor(s.length / 2);
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-}
-
 const center = b => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
 
+/** Is the estimated age plausible for this player? (Stops a child matching a grandparent.) */
+export function ageOk(trackAge, playerAge, cfg) {
+  if (!cfg.ageGate || !Number.isFinite(trackAge) || !Number.isFinite(playerAge)) return true;
+  return Math.abs(trackAge - playerAge) <= Math.max(cfg.maxAgeDiffYears, cfg.maxAgeDiffRatio * playerAge);
+}
+
 /**
- * Follows faces from frame to frame and identifies them against nearby players.
+ * Follows faces between frames and tags them.
+ *   kind "player" — a registered nearby player, confirmed over several good frames
+ *   kind "npc"    — a clear face that is confidently NOT any nearby player
+ *   kind "scan"   — not decided yet (too few good frames, poor angle, or borderline): not shootable
  *
- * Accuracy measures:
- *  - Voting: a track remembers its distance to every candidate over the last
- *    `voteFrames` frames and uses the MEDIAN, so one bad frame (blur, angle)
- *    doesn't decide. One very close frame (`strongMatchDistance`) is enough.
- *  - Ambiguity: if two players are almost equally close, nobody is identified.
- *  - Too far: tiny faces give unreliable descriptors, so they are labelled
- *    "too far" instead of "not a player".
- *  - Memory: an identity survives `identityMemoryMs` after the face turns away.
+ * Candidates: [{id, name, signature, threshold, age}] — threshold is per player (see prepareCandidates).
  */
 export class Tracker {
   constructor(cfg) {
@@ -55,7 +50,6 @@ export class Tracker {
       if (v > best) { best = v; prev = t; }
     }
     if (best >= 0.2) return prev;
-    // Fast movement: fall back to the nearest center within one face width.
     const c = center(box);
     let nearest = null, nd = Infinity;
     for (const t of this.tracks) {
@@ -76,71 +70,95 @@ export class Tracker {
       const prev = this._findPrevious(f.box, used);
       if (prev) used.add(prev.id);
 
-      const tooSmall = f.box.w < cfg.minFacePx;
-      const history = {};
-      if (prev) for (const [id, arr] of Object.entries(prev.history)) history[id] = [...arr];
-
-      // Distances this frame.
-      const frame = [];
-      if (!tooSmall) {
-        for (const c of candidates) {
-          const d = distanceTo(c.signature, f.descriptor);
-          frame.push({ c, d });
-          const h = history[c.id] || (history[c.id] = []);
-          h.push(d);
-          if (h.length > cfg.voteFrames) h.shift();
-        }
-      }
-      frame.sort((a, b) => a.d - b.d);
-
-      // Median over recent frames, per candidate.
-      const voted = candidates
-        .map(c => ({ c, med: median(history[c.id] || []), n: (history[c.id] || []).length }))
-        .filter(v => v.n > 0)
-        .sort((a, b) => a.med - b.med);
-
-      let matched = null;
-      const clearOf = (list, key, best) => list.length < 2 || list[1][key] - best[key] >= cfg.ambiguityMargin;
-      if (frame.length && frame[0].d <= cfg.strongMatchDistance && clearOf(frame, "d", frame[0])) {
-        matched = frame[0].c;
-      } else if (voted.length && voted[0].n >= 2 && voted[0].med <= cfg.matchDistance && clearOf(voted, "med", voted[0])) {
-        matched = voted[0].c;
+      const frames = prev ? prev.frames.slice() : []; // good-quality frames: {sims:{id:sim}, age, emb}
+      const goodNow = !!(f.quality.ok && f.embedding);
+      if (goodNow) {
+        const sims = {};
+        for (const c of candidates) sims[c.id] = simTo(c.signature, f.embedding);
+        frames.push({ sims, age: f.age, emb: f.embedding });
+        if (frames.length > cfg.voteFrames) frames.shift();
       }
 
-      const shown = voted[0] || null;
       const track = {
         id: prev ? prev.id : this.nextId++,
         box: f.box,
         visible: true,
-        tooSmall,
+        quality: f.quality,
         lastSeen: now,
-        history,
-        bestName: shown ? shown.c.name : null,
-        bestDist: shown ? shown.med : null,
-        playerId: null, name: null, identifiedAt: null,
-        newlyIdentified: false
+        frames,
+        goodFrames: (prev ? prev.goodFrames : 0) + (goodNow ? 1 : 0),
+        kind: "scan", playerId: null, name: null, taggedAt: prev ? prev.taggedAt : null,
+        best: null, // {name, sim, threshold} for the calibration overlay
+        newTag: false
       };
-      if (matched) {
-        track.playerId = matched.id;
-        track.name = matched.name;
-        track.identifiedAt = now;
-      } else if (prev && prev.playerId && now - prev.identifiedAt < cfg.identityMemoryMs) {
+
+      // Decide only on a fresh good frame; otherwise rely on the short memory below.
+      const decision = goodNow ? this._decide(frames, candidates) : { kind: "scan", best: prev ? prev.best : null };
+      track.best = decision.best;
+      if (decision.kind !== "scan" && frames.length >= cfg.voteMin) {
+        track.kind = decision.kind;
+        track.playerId = decision.playerId;
+        track.name = decision.name;
+        track.taggedAt = now;
+      } else if (prev && prev.kind !== "scan" && now - prev.taggedAt < cfg.identityMemoryMs) {
+        // Keep the last tag briefly (e.g. head turned for a moment).
+        track.kind = prev.kind;
         track.playerId = prev.playerId;
         track.name = prev.name;
-        track.identifiedAt = prev.identifiedAt;
+        track.taggedAt = prev.taggedAt;
       }
-      track.newlyIdentified = !!track.playerId && (!prev || prev.playerId !== track.playerId);
+      track.newTag = track.kind !== "scan" && (!prev || prev.kind !== track.kind || prev.playerId !== track.playerId);
+      track.embedding = frames.length ? normalize(frames.reduce((acc, fr) => acc.map((v, i) => v + fr.emb[i]), new Array(frames[0].emb.length).fill(0))) : null;
       next.push(track);
     }
 
-    // Identified people whose face vanished for a moment stay as "ghosts".
+    // Tagged people whose face vanished for a moment stay as "ghosts".
     for (const t of this.tracks) {
-      if (!used.has(t.id) && t.playerId && now - t.lastSeen < cfg.identityMemoryMs) {
-        next.push({ ...t, visible: false, newlyIdentified: false });
+      if (!used.has(t.id) && t.kind !== "scan" && now - t.lastSeen < cfg.identityMemoryMs) {
+        next.push({ ...t, visible: false, newTag: false });
       }
     }
 
     this.tracks = next;
     return next;
   }
+
+  _decide(frames, candidates) {
+    const cfg = this.cfg;
+    if (frames.length < cfg.voteMin) return { kind: "scan", best: null };
+    const trackAge = median(frames.map(f => f.age));
+    const scored = candidates
+      .map(c => ({ c, med: median(frames.map(f => f.sims[c.id])) }))
+      .filter(s => Number.isFinite(s.med))
+      .sort((a, b) => b.med - a.med);
+
+    if (!scored.length) return { kind: "npc", best: null };
+    const [top, second] = scored;
+    const best = { name: top.c.name, sim: top.med, threshold: top.c.threshold };
+    const clear = !second || top.med - second.med >= cfg.minMarginSim;
+
+    if (top.med >= top.c.threshold && clear && ageOk(trackAge, top.c.age, cfg)) {
+      return { kind: "player", playerId: top.c.id, name: top.c.name, best };
+    }
+    // Close to someone's threshold (or ambiguous) → don't decide; never call a real player an NPC.
+    if (top.med >= top.c.threshold - cfg.uncertainBand && ageOk(trackAge, top.c.age, cfg)) {
+      return { kind: "scan", best };
+    }
+    return { kind: "npc", best };
+  }
 }
+
+/**
+ * Per-player threshold: at least CONFIG.matchSim, and clearly above how similar this
+ * player's samples are to any OTHER registered player's samples (family look-alikes).
+ */
+export function prepareCandidates(nearby, everyone, cfg, crossSim) {
+  return nearby.map(c => {
+    let closestOther = -1;
+    for (const p of everyone) if (p.id !== c.id) closestOther = Math.max(closestOther, crossSim(c.signature, p.signature));
+    const threshold = Math.min(cfg.maxPlayerThreshold, Math.max(cfg.matchSim, closestOther + cfg.impostorGap));
+    return { id: c.id, name: c.name, signature: c.signature, age: c.signature.age, threshold, closestOther };
+  });
+}
+
+export { cosine };

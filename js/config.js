@@ -12,41 +12,74 @@ export const firebaseConfig = {
 };
 
 // =====================================================================
-// 2) Game tuning. Face distance: 0 = identical. The same person is
-//    usually below ~0.5, different people usually above ~0.6.
-//    Calibrate with the numbers shown in the game (see README).
+// 2) Tuning.
+//    Face similarity (ArcFace cosine): 1 = identical. In tests the same person in
+//    different photos scored 0.51–0.89, different people at most 0.16.
 // =====================================================================
 export const CONFIG = {
   // --- recognition ---
-  matchDistance: 0.55,        // identify when the MEDIAN of the last frames is at/below this
-  strongMatchDistance: 0.45,  // ...or immediately when a single frame is this close
-  voteFrames: 5,              // how many recent frames are used for the median
-  ambiguityMargin: 0.04,      // two players this close in distance = "not sure", no identification
-  minFacePx: 36,              // smaller faces (in camera pixels) are "too far" to identify
-  updateDistance: 0.42,       // a selfie may update YOUR signature only if this close
-  assistMaxDistance: 0.75,    // friend-assisted photos must be at least this similar to you
+  signatureModel: "arcface-w600k-mbf-v1", // changing the model forces everyone to re-register
+  matchSim: 0.40,          // minimum median similarity to identify a player
+  impostorGap: 0.15,       // a player's threshold is raised to (closest other player + this)
+  maxPlayerThreshold: 0.60,
+  minMarginSim: 0.10,      // best player must beat the second best by this much
+  uncertainBand: 0.10,     // just below a threshold = "scanning", not NPC (avoids tagging a player as NPC)
+  voteFrames: 5,           // good-quality frames used for the median
+  voteMin: 3,              // good frames needed before any tag (player or NPC)
+  identityMemoryMs: 1500,  // keep a tag this long when the face briefly turns away
+  ageGate: true,           // reject a match when the estimated age is far off (child vs grandparent)
+  maxAgeDiffYears: 15,
+  maxAgeDiffRatio: 0.35,
 
-  // --- detection ---
-  enrollDetectorInputSize: 320,
-  gameDetectorInputSize: 416, // larger = finds smaller/farther faces, a bit slower
+  // --- face quality gate: only these faces can be tagged ---
+  minFacePx: 56,           // face width in camera pixels
+  minDetScore: 0.6,
+  maxYawDeg: 30,
+  maxPitchDeg: 25,
+  maxEmbedPerFrame: 3,
 
-  // --- enrollment ---
-  poseStepTimeoutMs: 7000,    // if a pose isn't detected in time, accept any good sample
-  assistSamples: 8,
-  maxAssistedSamples: 16,
+  // --- registration ---
+  selfieSteps: [
+    { key: "front", text: "הסתכל ישר למצלמה", count: 3 },
+    { key: "side1", text: "סובב את הראש קצת לצד אחד", count: 2 },
+    { key: "side2", text: "עכשיו קצת לצד השני", count: 2 },
+    { key: "tilt1", text: "הרם קצת את הסנטר", count: 1 },
+    { key: "tilt2", text: "הורד קצת את הסנטר", count: 1 },
+    { key: "far",   text: "עכשיו הרחק את הטלפון, יד ישרה", count: 2 }
+  ],
+  poseStepTimeoutMs: 7000,
+  assistSamples: 8,        // friend photos (mandatory)
+  assistMinSim: 0.35,      // a friend photo must resemble your selfies at least this much
+  maxAssistedSamples: 12,
   refreshSamples: 3,
-  maxRecentSamples: 10,
+  updateSim: 0.50,         // automatic face check adds a selfie only if this similar
+  maxRecentSamples: 8,
   faceCheckIntervalMs: 10 * 60 * 1000,
   faceCheckTimeoutMs: 12000,
 
-  // --- game ---
-  nearbyRadiusMeters: 100,
-  candidateRefreshMs: 15000,
-  identityMemoryMs: 2000,
-  shotCooldownMs: 800,
-  protectMs: 10000,           // after you hit someone, you can't hit them again for 10 s
+  // --- scoring ---
+  points: { playerKill: 25, npc: 1, monster: 1 },
+  hitsToKill: 2,              // a registered player must be hit twice
+  sameTargetCooldownMs: 5000, // between hits on the same player (time to defend/hide)
+  woundMemoryMs: 120000,      // a first hit is forgotten after 2 minutes
+  killProtectMs: 30000,       // after a kill, that player can't be hit again by you for 30 s
+  npcKillMemoryMs: 90000,     // the same NPC can't give points again for 90 s
+  npcSameSim: 0.45,
 
-  // --- location ---
+  // --- shooting: timing bar ---
+  timingZoneWidth: 0.10,   // green part of the bar (0.10 = 10%)
+  timingSweepMs: 800,      // time for the marker to cross the bar once
+  timingTimeoutMs: 2600,
+  attemptCooldownMs: 400,
+
+  // --- AR world ---
+  cameraVfovDeg: 60,
+  monsterMax: 3,
+  monsterRespawnMs: [8000, 16000],
+
+  // --- game / location ---
+  nearbyRadiusMeters: 100,
+  candidateRefreshMs: 20000,
   locationUploadMinMs: 30000,
   locationUploadMinMeters: 5
 };
