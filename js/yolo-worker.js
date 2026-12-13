@@ -4,7 +4,8 @@
 import * as ort from "../vendor/ort/ort.wasm.min.mjs";
 
 const SIZE = 640;
-const KEEP = { 0: "person", 62: "tv", 63: "laptop", 67: "cell phone" };
+const KEEP = { 0: "person", 62: "tv", 63: "laptop", 67: "cell phone", 56: "chair", 57: "couch", 58: "potted plant", 59: "bed", 60: "dining table" };
+const CLASSES = Object.keys(KEEP).map(Number);
 let session = null;
 
 function iou(a, b) {
@@ -20,7 +21,7 @@ function postprocess(out, minScore) {
   const found = [];
   for (let i = 0; i < n; i++) {
     let best = 0, cls = -1;
-    for (const c of [0, 62, 63, 67]) {
+    for (const c of CLASSES) {
       const s = out[(4 + c) * n + i];
       if (s > best) { best = s; cls = c; }
     }

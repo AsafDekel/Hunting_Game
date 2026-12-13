@@ -8,6 +8,7 @@ import { play, say, unlockAudio } from "./sound.js";
 import { normalizePhone, playerIdForPhone } from "./account.js";
 import { MonsterBank, StepCounter } from "./monsters.js";
 import { loadHands, detectHand, FingerGun } from "./hand.js";
+import { Bullets } from "./bullets.js";
 import { World3D } from "./world3d.js";
 import { splatter, floatText, drawEffects, clearEffects } from "./effects.js";
 
@@ -686,13 +687,40 @@ async function computeScores() {
     if (!table.has(id)) table.set(id, { id, name: name || "?", points: 0, kills: 0, deaths: 0 });
     return table.get(id);
   };
+  // In time order, because stolen points depend on what the victim had at that moment (never below 0).
+  const ts = h => typeof h.at === "number" ? h.at : h.createdAt && h.createdAt.toMillis ? h.createdAt.toMillis() : typeof h.createdAt === "number" ? h.createdAt : 0;
+  hits.sort((a, b) => ts(a) - ts(b));
+  const steal = victim => {
+    const n = Math.min(CONFIG.stealPoints, Math.max(0, victim.points));
+    victim.points -= n;
+    return n;
+  };
+  const pots = new Map(), claimed = new Set();
   for (const h of hits) {
     const kind = h.kind || "player-kill"; // hits from older versions count as kills
+    const shooter = row(h.shooterId, h.shooterName);
+    if (kind === "monster-death") {            // killed by a monster: it takes the points (a loot bag)
+      shooter.deaths++;
+      const n = steal(shooter);
+      if (h.lootId) pots.set(h.lootId, n);
+      continue;
+    }
+    if (kind === "loot") {                      // somebody killed that monster: the bag is theirs
+      if (h.lootId && pots.has(h.lootId) && !claimed.has(h.lootId)) {
+        claimed.add(h.lootId);
+        shooter.points += pots.get(h.lootId);
+      }
+      continue;
+    }
     const points = typeof h.points === "number" ? h.points : kind === "player-kill" ? CONFIG.points.playerKill : 0;
-    row(h.shooterId, h.shooterName).points += points;
+    shooter.points += points;
     if (kind === "player-kill") {
-      row(h.shooterId, h.shooterName).kills++;
-      if (h.targetId) row(h.targetId, h.targetName).deaths++;
+      shooter.kills++;
+      if (h.targetId) {
+        const victim = row(h.targetId, h.targetName);
+        victim.deaths++;
+        if (h.steal) shooter.points += steal(victim);
+      }
     }
   }
   return [...table.values()];
@@ -768,6 +796,10 @@ const world = new World3D(CONFIG, $("world-canvas"));
 world.onEvent = (name, data) => {
   if (name === "growl") play("monsterGrowl", data.pan);
   if (name === "teleport") play("teleport");
+  if (name === "monsterCharge") play("monsterCharge", data.pan);
+  if (name === "monsterShot") play("monsterShot", data.pan);
+  if (name === "orbMiss") play("whoosh", data.pan);
+  if (name === "playerHit") damagePlayer(1, { type: "monster", monster: data.monster, pan: data.pan });
 };
 
 const game = {
@@ -781,7 +813,7 @@ async function startGame() {
   unlockAudio();
   const orientation = world.enableOrientation(); // must start inside the tap (iOS permission)
   game.bank = new MonsterBank(CONFIG, state.pid);
-  game.steps = game.steps || new StepCounter(n => game.bank && game.bank.addSteps(n));
+  game.steps = game.steps || new StepCounter(n => { game.bank?.addSteps(n); world.gun?.step(); });
   game.steps.start();                             // walking brings monsters sooner (also needs the tap)
   show("game");
   Object.assign(game, { points: 0, tracks: [], tracker: new PersonTracker(CONFIG), wounds: {}, protectUntil: {}, npcKills: [], labels: new Map(), ignoreZones: [], lockKey: null, note: "טוען שחקנים…" });
@@ -798,13 +830,21 @@ async function startGame() {
   await new Promise(r => setTimeout(r, granted ? 600 : 0));
   world.generate(!world.oriented);
   syncMonsters(true);
-  game.monsterTimer = setInterval(() => syncMonsters(false), 1000);
+  game.monsterTimer = setInterval(() => { syncMonsters(false); tickLife(); }, 1000);
   resizeCanvas();
   $("btn-floor").hidden = false;
   if (!world.calibrated) openFloorCalib(); else closeFloorCalib(false);
   await refreshCandidates();
   game.refreshTimer = setInterval(refreshCandidates, CONFIG.candidateRefreshMs);
   game.running = true;
+  game.bullets = new Bullets();
+  game.hp = CONFIG.playerHp;
+  game.lastDamage = Date.now();
+  game.deadUntil = Number(localStorage.getItem(deadKey()) || 0);
+  renderHealth();
+  tickLife();
+  syncLoot();
+  game.lootTimer = setInterval(syncLoot, CONFIG.lootRefreshMs);
   resizeCanvas();
   detectLoop();
   startHandMode();
@@ -816,8 +856,11 @@ function exitGame() {
   endTiming();
   clearInterval(game.refreshTimer);
   clearInterval(game.monsterTimer);
+  clearInterval(game.lootTimer);
+  world.attacks = false;
   game.hand = null;
   if (game.steps) game.steps.stop();
+  world.showGun(false);
   world.stop();
   closeFloorCalib(false);
   stopCamera($("game-video"));
@@ -918,6 +961,12 @@ async function detectLoop() {
       if (!game.running) break;
       const now = Date.now();
       dropOwnArm(scene);
+      if (q && scene.furniture && scene.furniture.length) {
+        const g = geometry();
+        for (const f of scene.furniture) {
+          world.addCover({ x: g.ox + f.box.x * g.scale, y: g.oy + f.box.y * g.scale, w: f.box.w * g.scale, h: f.box.h * g.scale }, q, f.label);
+        }
+      }
       const tracks = game.tracker.update(buildEntities(scene, CONFIG), game.candidates, now);
       for (const t of tracks) if (t.visible) t.q = q;
       game.tracks = tracks;
@@ -1027,7 +1076,11 @@ $("game-canvas").addEventListener("click", e => {
   if (!game.running || !$("floor-calib").hidden) return;
   const r = $("game-canvas").getBoundingClientRect();
   const t = tagAt(e.clientX - r.left, e.clientY - r.top);
-  if (!t || t.yaw === null) return;
+  if (!t || t.yaw === null) {
+    // Doom-style pistol: tap anywhere to shoot
+    if ($("screen-game").classList.contains("gun-view")) onFire();
+    return;
+  }
   if (!confirm("לסמן את זה כמסך או תמונה (לא בן אדם)?\nהמשחק יתעלם מהמקום הזה עד סוף המשחק.")) return;
   (game.ignoreZones ||= []).push({ yaw: t.yaw, pitch: t.pitch });
   showFeedback("סומן כמסך: לא ייספר", "protected");
@@ -1037,6 +1090,8 @@ $("game-canvas").addEventListener("click", e => {
 function targetUnderCrosshair(point) {
   const g = geometry();
   const c = point || { x: g.dw / 2, y: g.dh / 2 };
+  const orb = world.orbAt(c.x, c.y); // a monster's shot flying at you: shoot it down
+  if (orb) return { type: "orb", orb: orb.orb, x: orb.x, y: orb.y };
   const t = (game.rotating ? [] : game.tracks)
     .filter(t => t.visible && t.view && !t.ignored && !t.self && (t.kind === "player" || t.kind === "npc") && containsPoint(t.view.body, c))
     .sort((a, b) => Math.hypot(a.view.label.x - c.x, a.view.label.y - c.y) - Math.hypot(b.view.label.x - c.x, b.view.label.y - c.y))[0];
@@ -1059,15 +1114,24 @@ function renderLoop() {
 
   updateViews(g);
   world.render(now, $("game-video"), game.tracks.filter(t => t.view).map(t => t.view.body));
+  world.attacks = game.running && !isDead() && $("floor-calib").hidden && !state.pendingHits.length;
   drawTags(ctx);
+  drawLootTags(ctx);
   drawEffects(ctx);
 
   if (timing.active) $("timing-marker").style.left = `${markerPos(now) * 100}%`;
 
   const handAim = handActive();
+  // Doom-style pistol: in "gun" mode, and in "hand" mode while no hand is seen
+  const gunView = !handAim && aimMode() !== "crosshair";
   $("screen-game").classList.toggle("hand-aim", handAim);
-  const target = handAim ? drawLaser(ctx, g, now) : targetUnderCrosshair();
-  const key = target ? (target.track ? `${target.type}:${target.track.id}` : `m:${target.monster.id}`) : null;
+  $("screen-game").classList.toggle("gun-view", gunView);
+  world.showGun(gunView && $("floor-calib").hidden);
+  let target = handAim ? drawHandAim(ctx, g, now) : targetUnderCrosshair();
+  if (gunView && world.gun) world.gun.setLock(target ? (shootable(target) ? "good" : "bad") : null);
+  if (!handAim && target && !shootable(target)) { $("gun-dot").classList.add("bad"); } else $("gun-dot").classList.remove("bad");
+  game.bullets?.draw(ctx, now);
+  const key = target ? (target.track ? `${target.type}:${target.track.id}` : target.monster ? `m:${target.monster.id}` : `o:${target.orb?.id}`) : null;
   if (key && key !== game.lockKey) play("lock");
   game.lockKey = key;
   $("crosshair").classList.toggle("locked", !!target);
@@ -1093,7 +1157,7 @@ function drawTags(ctx) {
       continue;
     }
     const isPlayer = t.kind === "player";
-    const shielded = isPlayer && (game.protectUntil[t.playerId] || 0) > now;
+    const shielded = isPlayer && ((game.protectUntil[t.playerId] || 0) > now || downOf(t.playerId) > Date.now());
     const dead = !isPlayer && npcAlreadyKilled(t, now);
     const color = shielded ? "#3c82ff" : isPlayer ? "#ff3b4f" : dead ? "#6b6b6b" : "#ffb020";
     let title;
@@ -1129,6 +1193,7 @@ function markerPos(now) {
 
 function endTiming() {
   timing.active = false;
+  world.gun?.setCharge(false);
   clearTimeout(timing.timer);
   $("timing").hidden = true;
   $("btn-fire").classList.remove("armed");
@@ -1137,6 +1202,7 @@ function endTiming() {
 function onFire() {
   unlockAudio();
   if (!game.running) return;
+  if (deadBlock()) return;
   const now = performance.now();
   if (!timing.active) {
     if (now - game.lastAttempt < CONFIG.attemptCooldownMs) return;
@@ -1150,6 +1216,7 @@ function onFire() {
     zone.style.width = `${width * 100}%`;
     $("timing").hidden = false;
     $("btn-fire").classList.add("armed");
+    world.gun?.setCharge(true);
     play("charge");
     timing.timer = setTimeout(() => {
       if (!timing.active) return;
@@ -1165,11 +1232,34 @@ function onFire() {
   game.lastAttempt = now;
   play("shot");
   flash();
-  if (pos >= timing.zoneStart && pos <= timing.zoneEnd) resolveShot();
-  else {
+  world.gun?.fire(now);
+  shake();
+  const g = geometry();
+  const from = shotOrigin(g);
+  if (pos >= timing.zoneStart && pos <= timing.zoneEnd) {
+    const target = targetUnderCrosshair();
+    shootBullet(from, target ? { x: target.x, y: target.y } : { x: g.dw / 2, y: g.dh / 2 }, target, () => resolveShot(target));
+  } else {
+    const a = Math.random() * Math.PI * 2;
+    shootBullet(from, { x: g.dw / 2 + Math.cos(a) * 110, y: g.dh / 2 + Math.sin(a) * 110 }, null, null);
     play("timingFail");
     showFeedback("פספוס תזמון", "miss");
   }
+}
+
+/** Where shots start on screen: the fingertip, the pistol muzzle, or the bottom of the screen. */
+function shotOrigin(g) {
+  if (handActive() && game.hand?.aim) {
+    const b = beamFrom(game.hand.aim, g, performance.now());
+    return { x: b.sx, y: b.sy };
+  }
+  if (world.gun?.visible) return world.gun.muzzleScreen(g.dw, g.dh);
+  return { x: g.dw / 2, y: g.dh + 20 };
+}
+
+function shootBullet(from, to, target, onArrive) {
+  const color = target ? (target.type === "monster" || target.type === "orb" ? "150,255,90" : "255,200,90") : "120,230,255";
+  game.bullets?.fire(from, to, { color, hit: !!target, depth: target ? 0.55 : 0.35, onArrive });
 }
 $("btn-fire").onclick = onFire;
 
@@ -1195,6 +1285,7 @@ function resolveShot(given) {
     const t = target.track;
     const victim = game.candidates.find(c => c.id === t.playerId);
     if ((game.protectUntil[t.playerId] || 0) > now) { play("protected"); showFeedback(`${t.name} מוגן`, "protected"); return; }
+    if ((victim?.downUntil || 0) > now) { play("protected"); showFeedback(`${t.name} מחוץ למשחק כרגע`, "protected"); return; }
     const w = game.wounds[t.playerId];
     if (w && now - w.lastHit < CONFIG.sameTargetCooldownMs) {
       play("cooldown");
@@ -1209,8 +1300,8 @@ function resolveShot(given) {
       splatter(target.x, target.y, { size: 1.4, count: 40 });
       addPoints(CONFIG.points.playerKill, target.x, target.y - 40);
       say(`${CONFIG.points.playerKill} points collected`);
-      showFeedback(`חיסלת את ${t.name}!`, "hit");
-      if (victim) fb.recordEvent(state.me, "player-kill", CONFIG.points.playerKill, victim).catch(e => console.warn(e));
+      showFeedback(`חיסלת את ${t.name}! ועוד עד ${CONFIG.stealPoints} נקודות שלו`, "hit");
+      if (victim) fb.recordEvent(state.me, "player-kill", CONFIG.points.playerKill, victim, { steal: true }).catch(e => console.warn(e));
     } else {
       game.wounds[t.playerId] = { count, lastHit: now };
       play("wound");
@@ -1236,10 +1327,19 @@ function resolveShot(given) {
     return;
   }
 
+  if (target.type === "orb") {
+    if (!world.orbs.includes(target.orb)) { play("miss"); showFeedback("מאוחר מדי", "miss"); return; }
+    world.destroyOrb(target.orb);
+    play("orbPop");
+    showFeedback("יירטת את הירייה!", "hit");
+    return;
+  }
+
   // monster
   const res = world.damage(target.monster, performance.now());
+  if (res.killed && res.loot) claimLootBag(res.loot, target.x, target.y);
   if (res.killed) {
-    game.bank.consume();
+    if (!res.loot) game.bank.consume();
     syncMonsters(false);
     play("monsterDie", res.pan);
     setTimeout(() => play("coin"), 300);
@@ -1258,15 +1358,20 @@ function resolveShot(given) {
 // --- finger gun ---------------------------------------------------------------------
 
 const AIM_MODE_KEY = "facetag:aimMode";
-const handWanted = () => localStorage.getItem(AIM_MODE_KEY) !== "crosshair";
+const AIM_MODES = ["hand", "gun", "crosshair"];
+const AIM_LABELS = { hand: "🖐 יד", gun: "🔫 אקדח", crosshair: "⊕ כוונת" };
+const aimMode = () => AIM_MODES.includes(localStorage.getItem(AIM_MODE_KEY)) ? localStorage.getItem(AIM_MODE_KEY) : "hand";
+const handWanted = () => aimMode() === "hand";
 /** True while a finger-gun is seen (or was a moment ago): laser instead of crosshair. */
 const handActive = () => handWanted() && game.hand && game.hand.seen && game.handLastGun && performance.now() - game.handLastGun < CONFIG.handLostMs;
 
 function renderAimMode() {
-  $("btn-aim-mode").textContent = handWanted() ? "🔫 יד" : "⊕ כוונת";
+  $("btn-aim-mode").textContent = AIM_LABELS[aimMode()];
 }
 $("btn-aim-mode").onclick = () => {
-  localStorage.setItem(AIM_MODE_KEY, handWanted() ? "crosshair" : "hand");
+  const next = AIM_MODES[(AIM_MODES.indexOf(aimMode()) + 1) % AIM_MODES.length];
+  localStorage.setItem(AIM_MODE_KEY, next);
+  showFeedback(next === "hand" ? "אקדח יד: הרם יד בצורת אקדח" : next === "gun" ? "אקדח: הקש על המסך כדי לירות" : "כוונת וכפתור אש", "info");
   renderAimMode();
   if (handWanted()) startHandMode();
 };
@@ -1363,35 +1468,74 @@ function shootable(target) {
   if (target.type === "player") {
     const id = target.track.playerId;
     const w = game.wounds[id];
-    return !((game.protectUntil[id] || 0) > now) && !(w && now - w.lastHit < CONFIG.sameTargetCooldownMs);
+    return !((game.protectUntil[id] || 0) > now) && !(downOf(id) > now) && !(w && now - w.lastHit < CONFIG.sameTargetCooldownMs);
   }
   if (target.type === "npc") return !npcAlreadyKilled(target.track, now);
   return true;
 }
 
-function drawLaser(ctx, g, now) {
+function downOf(playerId) {
+  const c = game.candidates.find(c => c.id === playerId);
+  return c ? c.downUntil || 0 : 0;
+}
+
+/** Keeps the aimed target for a moment, so the aim doesn't flicker between frames. */
+function lockedTarget(found, now) {
+  const key = t => t ? (t.track ? `${t.type}:${t.track.id}` : t.monster ? `m:${t.monster.id}` : t.orb ? `o:${t.orb.id}` : null) : null;
+  if (found) { game.handLock = { target: found, key: key(found), at: now }; return found; }
+  const l = game.handLock;
+  if (l && now - l.at < CONFIG.handLockHoldMs) {
+    // refresh where it is now (people and monsters move on screen)
+    const again = l.target.track ? game.tracks.find(t => t.id === l.target.track.id) : null;
+    if (again && again.view) {
+      const b = again.view.body;
+      return { ...l.target, track: again, x: b.x + b.w / 2, y: b.y + b.h * 0.35 };
+    }
+    if (!l.target.track) return l.target;
+  }
+  return null;
+}
+
+function targetRect(t) {
+  if (t.track && t.track.view) return t.track.view.body;
+  const r = t.type === "orb" ? 34 : 56;
+  return { x: t.x - r, y: t.y - r, w: r * 2, h: r * 2 };
+}
+
+/** Finger-gun aim: no laser line. A small sight on the fingertip, and lock brackets on the target. */
+function drawHandAim(ctx, g, now) {
   const r = game.hand;
   if (!r || !r.gun || !r.aim) return null;
   const b = beamFrom(r.aim, g, now);
-  const { target, end } = traceBeam(b, g);
+  const target = lockedTarget(traceBeam(b, g).target, now);
   const good = shootable(target);
   const color = good ? "57,255,122" : "255,59,79";
   ctx.save();
-  ctx.lineCap = "round";
-  ctx.strokeStyle = `rgba(${color},0.25)`; ctx.lineWidth = 12;
-  ctx.beginPath(); ctx.moveTo(b.sx, b.sy); ctx.lineTo(end.x, end.y); ctx.stroke();
-  ctx.strokeStyle = `rgba(${color},0.95)`; ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.moveTo(b.sx, b.sy); ctx.lineTo(end.x, end.y); ctx.stroke();
-  ctx.fillStyle = `rgb(${color})`;
-  ctx.beginPath(); ctx.arc(end.x, end.y, target ? 9 : 5, 0, Math.PI * 2); ctx.fill();
-  if (b.kick > 0.4) { // muzzle flash
+  // fingertip sight: the ring closes as the thumb folds
+  ctx.strokeStyle = r.armed ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.35)";
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(b.sx, b.sy, 11, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (r.armed ? 1 - (r.fold || 0) : 1)); ctx.stroke();
+  ctx.fillStyle = target ? `rgba(${color},0.9)` : "rgba(120,230,255,0.8)";
+  ctx.beginPath(); ctx.arc(b.sx, b.sy, 4, 0, Math.PI * 2); ctx.fill();
+  if (b.kick > 0.4) {
     ctx.fillStyle = `rgba(255,220,120,${b.kick})`;
-    ctx.beginPath(); ctx.arc(b.sx, b.sy, 22 * b.kick, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(b.sx, b.sy, 20 * b.kick, 0, Math.PI * 2); ctx.fill();
   }
-  // thumb "hammer" state: small ring at the knuckle
-  ctx.strokeStyle = r.armed ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.3)";
-  ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.arc(b.sx, b.sy, 7, 0, Math.PI * 2); ctx.stroke();
+  if (target) {
+    // lock brackets, gently pulsing
+    const rc = targetRect(target);
+    const pad = 6 + Math.sin(now / 120) * 3;
+    const x0 = rc.x - pad, y0 = rc.y - pad, x1 = rc.x + rc.w + pad, y1 = rc.y + rc.h + pad;
+    const L = Math.min(28, (x1 - x0) / 3, (y1 - y0) / 3);
+    ctx.strokeStyle = `rgba(${color},0.95)`;
+    ctx.lineWidth = 4;
+    ctx.shadowColor = `rgba(${color},0.8)`; ctx.shadowBlur = 10;
+    ctx.beginPath();
+    for (const [cx, cy, sx, sy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x0, y1, 1, -1], [x1, y1, -1, -1]]) {
+      ctx.moveTo(cx + sx * L, cy); ctx.lineTo(cx, cy); ctx.lineTo(cx, cy + sy * L);
+    }
+    ctx.stroke();
+  }
   ctx.restore();
   return good ? target : null;
 }
@@ -1399,16 +1543,165 @@ function drawLaser(ctx, g, now) {
 function fireHand(aim) {
   unlockAudio();
   if (!game.running || timing.active) return;
+  if (deadBlock()) return;
   const g = geometry();
   const now = performance.now();
-  const { target } = traceBeam(beamFrom(aim, g, now - CONFIG.recoilMs), g); // aim without the kick
+  const beam = beamFrom(aim, g, now - CONFIG.recoilMs); // aim without the kick
+  const target = lockedTarget(traceBeam(beam, g).target, now);
   game.recoilAt = now;
   game.lastAttempt = now;
   play("shot");
+  shake();
+  const far = Math.hypot(g.dw, g.dh);
+  const to = target ? { x: target.x, y: target.y } : { x: beam.sx + beam.dx * far * 0.6, y: beam.sy + beam.dy * far * 0.6 };
+  shootBullet({ x: beam.sx, y: beam.sy }, to, target, () => resolveShot(target));
+}
+
+function shake() {
   if (navigator.vibrate) navigator.vibrate(25);
   const el = $("screen-game");
   el.classList.remove("recoil"); void el.offsetWidth; el.classList.add("recoil");
-  resolveShot(target);
+}
+
+// --- health, death and loot ---------------------------------------------------------------
+
+const deadKey = () => `facetag:deadUntil:${state.pid}`;
+const isDead = () => Date.now() < (game.deadUntil || 0);
+
+function deadBlock() {
+  if (!isDead()) return false;
+  play("cooldown");
+  showFeedback(`אתה מחוץ למשחק עוד ${Math.ceil((game.deadUntil - Date.now()) / 1000)} שניות`, "protected");
+  return true;
+}
+
+function renderHealth() {
+  const el = $("hud-health");
+  el.textContent = "";
+  for (let i = 0; i < CONFIG.playerHp; i++) {
+    const seg = document.createElement("span");
+    if (i < (game.hp ?? CONFIG.playerHp)) seg.className = "on";
+    el.appendChild(seg);
+  }
+  el.classList.toggle("low", (game.hp ?? 4) <= 1);
+}
+
+/** Damage to this player (monster shot = 1, hit by a player = 2). */
+function damagePlayer(n, source, fromNetwork = false) {
+  if (isDead()) return;
+  if (!game.running) return; // health exists only while playing (a kill still counts, see die())
+  game.hp = Math.max(0, (game.hp ?? CONFIG.playerHp) - n);
+  game.lastDamage = Date.now();
+  renderHealth();
+  const el = $("hurt-layer");
+  el.style.setProperty("--pan", `${50 + (source.pan || 0) * 45}%`);
+  el.classList.remove("on"); void el.offsetWidth; el.classList.add("on");
+  if (!fromNetwork) { play("playerHurt", source.pan || 0); if (navigator.vibrate) navigator.vibrate(90); }
+  if (game.hp <= 0) die(source);
+  else if (source.type === "monster") showFeedback(game.hp === 1 ? "נשאר לך חיים אחד! יירט את הכדורים" : "מפלצת פגעה בך!", "miss");
+}
+
+/** Dead for 30 s: can't shoot, can't be hit. */
+function die(source) {
+  const until = Date.now() + CONFIG.deadMs;
+  game.deadUntil = until;
+  localStorage.setItem(deadKey(), String(until));
+  fb.setDownUntil(state.pid, until).catch(e => console.warn(e));
+  game.hp = 0;
+  endTiming();
+  if (!game.running) return;
+  renderHealth();
+  world.attacks = false;
+  play("dead");
+  say("You are dead");
+  let text;
+  if (source.type === "monster") {
+    const id = "l_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    if (source.monster && !source.monster.dying) world.setLoot(source.monster, id, CONFIG.stealPoints);
+    fb.recordEvent(state.me, "monster-death", 0, null, { lootId: id }).catch(e => console.warn(e));
+    fb.createLoot(id, state.me, state.location).catch(e => console.warn(e));
+    text = `מפלצת חיסלה אותך וגנבה עד ${CONFIG.stealPoints} נקודות. מי שיחסל אותה (גם אתה) יקבל אותן — היא מסומנת בשק זהב.`;
+  } else {
+    text = `${source.name || "שחקן"} חיסל אותך ולקח עד ${CONFIG.stealPoints} נקודות שלך.`;
+  }
+  $("death-text").textContent = text;
+  $("death-overlay").hidden = false;
+  $("screen-game").classList.add("dead");
+  tickLife();
+}
+
+/** Every second: death countdown, coming back, slow healing. */
+function tickLife() {
+  if (!game.running) return;
+  const now = Date.now();
+  if (isDead()) {
+    $("death-overlay").hidden = false;
+    $("screen-game").classList.add("dead");
+    $("death-count").textContent = Math.ceil((game.deadUntil - now) / 1000);
+    return;
+  }
+  if (!$("death-overlay").hidden || game.hp <= 0) {
+    $("death-overlay").hidden = true;
+    $("screen-game").classList.remove("dead");
+    game.hp = CONFIG.playerHp;
+    game.lastDamage = now;
+    world.delayShots(4000);
+    renderHealth();
+    play("done");
+    showFeedback("חזרת למשחק!", "info");
+    return;
+  }
+  if (game.hp < CONFIG.playerHp && now - game.lastDamage > CONFIG.regenMs) {
+    game.hp++;
+    game.lastDamage = now;
+    renderHealth();
+  }
+}
+
+/** Loot bags of points stolen by monsters near here: they appear as monsters with a gold bag. */
+async function syncLoot() {
+  if (!game.running) return;
+  try {
+    const open = await fb.fetchOpenLoot();
+    const here = state.location;
+    for (const l of open) {
+      if (Date.now() - (l.at || 0) > CONFIG.lootMaxAgeMs) continue;
+      const near = l.victimId === state.pid || !here || l.lat == null || distanceMeters(here, { lat: l.lat, lon: l.lon }) <= CONFIG.lootRadiusMeters;
+      if (!near || world.hasLoot(l.id) || (game.lootDone || new Set()).has(l.id)) continue;
+      world.spawnMonster(false, { id: l.id, points: CONFIG.stealPoints });
+      if (l.victimId !== state.pid) showFeedback(`מפלצת עם שלל של ${l.victimName} מסתובבת כאן!`, "info");
+    }
+  } catch (e) {
+    console.warn("loot", e);
+  }
+}
+
+async function claimLootBag(loot, x, y) {
+  (game.lootDone ||= new Set()).add(loot.id);
+  const ok = await fb.claimLoot(loot.id, state.pid);
+  if (!ok) { showFeedback("מישהו אחר כבר לקח את השלל", "protected"); return; }
+  await fb.recordEvent(state.me, "loot", 0, null, { lootId: loot.id }).catch(e => console.warn(e));
+  play("loot");
+  floatText(x, y - 80, "💰 שלל!");
+  say("Loot recovered");
+  setTimeout(() => showFeedback(`השלל שלך! עד ${CONFIG.stealPoints} נקודות גנובות`, "hit"), 900);
+}
+
+function drawLootTags(ctx) {
+  for (const m of world.lootMonsters()) {
+    const s = world.screenOf(m);
+    if (!s.visible) continue;
+    ctx.save();
+    ctx.font = "bold 14px -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    const text = "💰 שלל";
+    const w = ctx.measureText(text).width + 20;
+    ctx.fillStyle = "rgba(255,190,40,0.92)";
+    ctx.beginPath(); ctx.roundRect(s.x - w / 2, s.y - 26, w, 24, 12); ctx.fill();
+    ctx.fillStyle = "#3a2600";
+    ctx.fillText(text, s.x, s.y - 9);
+    ctx.restore();
+  }
 }
 
 /** Keeps the monsters in the world equal to the player's bank, and shows when the next one comes. */
@@ -1448,6 +1741,11 @@ function onHit(hit) {
   if (state.pendingHits.some(h => h.id === hit.id)) return;
   state.pendingHits.push(hit);
   const killed = hit.kind === "player-kill";
+  // only hits that just happened change your health (not old ones you hadn't seen yet)
+  if (Date.now() - (hit.at || 0) < 60000) {
+    if (killed) die({ type: "player", name: hit.shooterName });
+    else damagePlayer(CONFIG.playerHitDamage, { type: "player", name: hit.shooterName }, true);
+  }
   play(killed ? "dead" : "hurt");
   if (state.screen === "game") {
     const el = $("hurt-layer");

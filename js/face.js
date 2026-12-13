@@ -218,16 +218,17 @@ export async function detectFaces(source, opts = {}) {
 }
 
 const SCREEN_LABELS = new Set(["tv", "laptop", "cell phone"]);
+const FURNITURE_LABELS = new Set(["chair", "couch", "potted plant", "bed", "dining table"]);
 
 /**
  * Faces plus (optionally) people and screens in one pass:
  * { faces: [...as above], persons: [{box, score}], screens: [{box, label}] } — all in video pixels.
  */
 export async function detectScene(source, { maxEmbed = CONFIG.maxEmbedPerFrame, maxYawDeg = CONFIG.maxYawDeg, maxPitchDeg = CONFIG.maxPitchDeg, age = true, objects = true } = {}) {
-  if (!human || !arc) return { faces: [], persons: [], screens: [] };
+  if (!human || !arc) return { faces: [], persons: [], screens: [], furniture: [] };
   let scale = 1;
   if (source instanceof HTMLVideoElement) {
-    if (source.readyState < 2 || !source.videoWidth) return { faces: [], persons: [], screens: [] };
+    if (source.readyState < 2 || !source.videoWidth) return { faces: [], persons: [], screens: [], furniture: [] };
     const g = grabFrame(source);
     source = g.canvas;
     scale = g.scale;
@@ -263,7 +264,8 @@ export async function detectScene(source, { maxEmbed = CONFIG.maxEmbedPerFrame, 
   return {
     faces,
     persons: objs.filter(o => o.label === "person" && o.score >= CONFIG.personMinScore).map(o => ({ box: o.box, score: o.score })),
-    screens: objs.filter(o => SCREEN_LABELS.has(o.label) && o.score >= CONFIG.screenMinScore).map(o => ({ box: o.box, label: o.label, score: o.score }))
+    screens: objs.filter(o => SCREEN_LABELS.has(o.label) && o.score >= CONFIG.screenMinScore).map(o => ({ box: o.box, label: o.label, score: o.score })),
+    furniture: objs.filter(o => FURNITURE_LABELS.has(o.label) && o.score >= CONFIG.furnitureMinScore).map(o => ({ box: o.box, label: o.label, score: o.score }))
   };
 }
 

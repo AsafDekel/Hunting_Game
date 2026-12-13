@@ -92,18 +92,39 @@ export const CONFIG = {
   fastTurnDegPerSec: 70,      // pause face scanning while the phone turns faster than this
   // --- finger-gun aiming (MediaPipe Hands)
   handModelComplexity: 1,   // 0 = faster/less accurate, 1 = full model
-  handFps: 12,
+  handFps: 15,
   handIndexMin: 1.05,       // index tip this much farther from the wrist than its middle joint = straight
   handCurledMax: 0.95,      // other fingers below this = curled
-  thumbUp: 0.58,            // thumb away from the hand (armed)
-  thumbDown: 0.5,           // thumb folded onto the hand (shoot)
-  thumbDropRatio: 0.78,     // ...and dropped to below this part of its recent highest position
+  thumbUp: 0.5,             // 3D thumb-tip → index middle joint, ÷ hand size: above = thumb up (armed)
+  thumbDown: 0.44,          // below = folded
+  thumbDeep: 0.36,          // this deep fires at once (no 2nd frame needed)
+  handStillSpeed: 2.2,      // hand moving faster than this (hand sizes / s) can't fire
+  thumbDropRatio: 0.78,     // ...and at least 22% lower than where the thumb was when armed
   handShotCooldownMs: 700,
-  aimBackMs: 180,
-  aimSmoothing: 0.55,       // 1 = raw hand, lower = steadier laser           // shoot where you aimed this long before the thumb moved
+  aimBackMs: 180,           // shoot where you aimed this long before the thumb moved
+  aimSmoothing: 0.55,       // 1 = raw hand, lower = steadier aim
+  handLockHoldMs: 250,      // keep the locked target this long when the aim slips off it
   handLostMs: 1200,         // no hand for this long → crosshair + fire button come back
   recoilDeg: 9,
   recoilMs: 320,
+  // --- monsters fight back
+  monsterFirstShotMs: [4000, 7000],
+  monsterShotMs: [6000, 11000],     // time between shots of one monster
+  monsterChargeMs: 850,             // the monster glows before it shoots (time to react)
+  monsterSightDeg: 55,              // only monsters you are looking at shoot
+  orbSpeed: 2.4,                    // m/s: about 1.5 s to reach you, you can shoot it down
+  orbMissChance: 0.3,
+  maxOrbs: 2,
+  monsterPeekSideChance: 0.35,      // peek out at the side of the cover instead of over it
+  furnitureMinScore: 0.4,
+  playerHp: 4,                      // monster hit = 1, player hit = 2
+  playerHitDamage: 2,
+  regenMs: 40000,                   // +1 health after this long without damage
+  deadMs: 30000,                    // after dying: can't shoot and can't be hit
+  stealPoints: 5,
+  lootRadiusMeters: 200,
+  lootMaxAgeMs: 6 * 3600000,
+  lootRefreshMs: 20000,
   monsterMax: 3,            // most monsters a player can have waiting
   monsterGrantMs: 180000,   // a new monster every 3 minutes (also while the app is closed)
   stepBonusMs: 1500,        // each step while walking brings the next one 1.5 s sooner

@@ -128,7 +128,7 @@
         <button id="btn-switch-user" class="danger">החלף משתמש (רישום שחקן חדש בטלפון הזה)</button>
       </div>
     </details>
-    <p class="version">FaceTag · גרסה 8</p>
+    <p class="version">FaceTag · גרסה 10</p>
   </section>
 
   <section id="screen-scores" class="screen" hidden>
@@ -148,14 +148,22 @@
     <canvas id="game-canvas"></canvas>
     <div id="game-flash" class="flash-layer"></div>
     <div id="hurt-layer" class="hurt-layer"></div>
+    <div id="hud-health" class="hud-health" aria-label="חיים"></div>
+    <div id="death-overlay" class="death-overlay" hidden>
+      <div class="death-title">נהרגת!</div>
+      <div id="death-count" class="death-count">30</div>
+      <p id="death-text"></p>
+      <p class="small-text">בזמן הזה אי אפשר לירות ואי אפשר לפגוע בך.</p>
+    </div>
     <div id="crosshair" class="crosshair"></div>
+    <div id="gun-dot" class="gun-dot"></div>
     <div class="hud">
       <button id="btn-exit" class="icon" aria-label="יציאה">✕</button>
       <div class="stats" dir="rtl">
         <div id="hud-score">נקודות: 0</div>
         <div id="hud-nearby" class="small-text"></div>
         <div id="hud-monsters" class="small-text"></div>
-        <button id="btn-aim-mode" class="chip" type="button">🔫 יד</button>
+        <button id="btn-aim-mode" class="chip" type="button">🖐 יד</button>
       </div>
     </div>
     <div id="game-feedback" class="feedback" hidden></div>

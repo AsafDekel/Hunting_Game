@@ -41,7 +41,7 @@ export function loadHands(cfg) {
 
 let pending = null;
 
-/** Landmarks (21 points, 0..1 of the video frame) or null. */
+/** {k: image landmarks (0..1 of the frame), w: 3D landmarks in meters} or null. */
 export async function detectHand(video) {
   if (!hands || video.readyState < 2) return null;
   const res = await new Promise(resolve => {
@@ -50,18 +50,28 @@ export async function detectHand(video) {
     hands.send({ image: video }).catch(() => resolve(null));
     setTimeout(() => { if (pending === resolve) { pending = null; resolve(null); } }, 1500);
   });
-  return res && res.multiHandLandmarks && res.multiHandLandmarks[0] || null;
+  const k = res && res.multiHandLandmarks && res.multiHandLandmarks[0];
+  if (!k) return null;
+  return { k, w: (res.multiHandWorldLandmarks && res.multiHandWorldLandmarks[0]) || null };
 }
 
-/** Shape metrics of one hand. */
-export function handMetrics(k) {
+const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+
+/**
+ * Shape metrics of one hand. The thumb is measured in 3D (MediaPipe "world" landmarks, in meters):
+ * distance from the thumb tip to the middle joint of the index finger, divided by the hand size.
+ * In 3D this doesn't change when the hand turns or moves, unlike distances in the picture.
+ * Measured on real frames: thumb up 0.5-0.9, folded 0.30-0.42.
+ */
+export function handMetrics(k, w) {
   const size = d(k[0], k[9]) || 1e-6;
   const ext = (tip, pip) => d(k[tip], k[0]) / (d(k[pip], k[0]) || 1e-6);
+  const thumb = w ? d3(w[4], w[6]) / (d3(w[0], w[9]) || 1e-6) : d(k[4], k[6]) / size;
   return {
     size,
     index: ext(8, 6),
     others: [ext(12, 10), ext(16, 14), ext(20, 18)],
-    thumb: d(k[4], k[5]) / size
+    thumb
   };
 }
 
@@ -85,16 +95,27 @@ export class FingerGun {
     this.gunFrames = 0;
   }
 
-  update(k, now) {
+  update(hand, now) {
     const cfg = this.cfg;
+    const k = hand && hand.k;
     if (!k) {
       this.gunFrames = 0;
+      this.foldFrames = 0;
       return { gun: false, seen: now - this.lastSeen < cfg.handLostMs };
     }
-    const m = handMetrics(k);
+    const m = handMetrics(k, hand.w);
     const gun = isFingerGun(m, cfg);
     this.gunFrames = gun ? this.gunFrames + 1 : 0;
-    if (!gun) { this.armed = false; return { gun: false, seen: true, k }; }
+
+    // how fast the hand moves (hand sizes per second): moving hands give bad thumb readings
+    const wrist = k[0];
+    const dt = Math.max(1, now - (this.lastT || now - 66));
+    const speed = this.lastWrist ? d(wrist, this.lastWrist) / m.size / (dt / 1000) : 0;
+    this.lastWrist = wrist; this.lastT = now;
+    if (speed > cfg.handStillSpeed) this.movingUntil = now + 150;
+    const moving = now < (this.movingUntil || 0);
+
+    if (!gun) { this.armed = false; this.foldFrames = 0; return { gun: false, seen: true, k }; }
     this.lastSeen = now;
 
     const tip = k[8], pip = k[6];
@@ -114,18 +135,29 @@ export class FingerGun {
     this.history.push(aim);
     while (this.history.length && now - this.history[0].t > 600) this.history.shift();
 
-    // thumb trigger with hysteresis
-    this.thumbMax = Math.max(m.thumb, this.thumbMax * 0.97);
+    // Thumb trigger:
+    //  armed  = thumb up (above thumbUp) for 2 frames; its level is remembered as the "up" baseline
+    //  fire   = thumb at least thumbDropRatio below that baseline AND under thumbDown,
+    //           for 2 frames in a row (1 frame if very deep), while the hand is not moving
+    const t = m.thumb;
+    if (t > cfg.thumbUp) {
+      this.upFrames = (this.upFrames || 0) + 1;
+      this.baseline = this.baseline ? Math.max(t, this.baseline * 0.9 + t * 0.1) : t;
+      if (this.upFrames >= 2 && !this.armed && !moving) this.armed = true;
+    } else this.upFrames = 0;
+    const folded = t < cfg.thumbDown && t < (this.baseline || cfg.thumbUp) * cfg.thumbDropRatio;
+    this.foldFrames = folded && !moving ? (this.foldFrames || 0) + 1 : 0;
     let fired = false;
-    if (!this.armed && m.thumb > cfg.thumbUp) this.armed = true;
-    if (this.armed && m.thumb < cfg.thumbDown && m.thumb < this.thumbMax * cfg.thumbDropRatio &&
-        now - this.lastShot > cfg.handShotCooldownMs && this.gunFrames >= 2) {
+    if (this.armed && (this.foldFrames >= 2 || (this.foldFrames >= 1 && t < cfg.thumbDeep)) &&
+        now - this.lastShot > cfg.handShotCooldownMs && this.gunFrames >= 3) {
       fired = true;
       this.armed = false;
+      this.baseline = 0;
       this.lastShot = now;
     }
     // where it was aimed just before the thumb started to move
     const before = this.history.find(h => now - h.t <= cfg.aimBackMs) || aim;
-    return { gun: true, seen: true, k, aim, fireAim: fired ? before : null, fired, armed: this.armed, thumb: m.thumb };
+    const fold = this.armed ? Math.max(0, Math.min(1, ((this.baseline || cfg.thumbUp) - t) / ((this.baseline || cfg.thumbUp) - cfg.thumbDeep))) : 0;
+    return { gun: true, seen: true, k, aim, fireAim: fired ? before : null, fired, armed: this.armed, thumb: t, fold, moving };
   }
 }

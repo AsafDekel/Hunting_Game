@@ -34,5 +34,17 @@ service cloud.firestore {
                     && ownsPlayer(resource.data.targetId)
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seen']);
     }
+
+    // Points stolen by a monster. Anyone can claim a bag once (the first claim wins).
+    match /loot/{lootId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+                    && ownsPlayer(request.resource.data.victimId)
+                    && request.resource.data.claimedBy == null;
+      allow update: if request.auth != null
+                    && resource.data.claimedBy == null
+                    && ownsPlayer(request.resource.data.claimedBy)
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedBy', 'claimedAt']);
+    }
   }
 }

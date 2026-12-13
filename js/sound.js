@@ -223,6 +223,36 @@ const SOUNDS = {
     tone({ f: 700, f2: 70, type: "sawtooth", a: 0.02, h: 0.3, r: 1.3, vol: 0.14, wet: 0.6 });
     noise({ type: "lowpass", f: 1200, f2: 100, r: 1.4, vol: 0.25 });
   },
+  /** A monster is about to shoot: rising warble. */
+  monsterCharge(pan = 0) {
+    tone({ f: 220, f2: 880, type: "sawtooth", a: 0.05, h: 0.6, r: 0.15, vol: 0.07, pan, wet: 0.3, glide: "lin" });
+    tone({ f: 233, f2: 930, type: "square", a: 0.05, h: 0.6, r: 0.15, vol: 0.03, pan, glide: "lin" });
+  },
+  /** Monster shot: wet plasma spit. */
+  monsterShot(pan = 0) {
+    noise({ type: "bandpass", f: 1800, f2: 400, q: 2, r: 0.35, vol: 0.35, pan, wet: 0.4 });
+    tone({ f: 600, f2: 90, type: "sine", r: 0.4, vol: 0.3, pan, wet: 0.4 });
+  },
+  /** A shot flies past you. */
+  whoosh(pan = 0) {
+    noise({ type: "bandpass", f: 400, f2: 2400, q: 1.5, a: 0.15, r: 0.35, vol: 0.3, pan: -pan, wet: 0.3 });
+  },
+  /** You were hit by a monster. */
+  playerHurt(pan = 0) {
+    tone({ f: 120, f2: 40, r: 0.35, vol: 0.6, pan });
+    noise({ type: "lowpass", f: 1500, f2: 200, r: 0.3, vol: 0.45, pan });
+    tone({ f: 1400, type: "sine", at: 0.05, r: 0.6, vol: 0.05 }); // ear ring
+  },
+  /** You shot down a monster's shot. */
+  orbPop() {
+    noise({ type: "highpass", f: 2500, r: 0.15, vol: 0.3, wet: 0.5 });
+    [1200, 1800].forEach((f, i) => tone({ f, f2: f * 1.5, at: i * 0.05, r: 0.2, vol: 0.08, wet: 0.6 }));
+  },
+  /** Loot bag collected: coins. */
+  loot() {
+    for (let i = 0; i < 8; i++) tone({ f: 1800 + Math.random() * 1600, type: "square", at: i * 0.06, r: 0.12, vol: 0.05, wet: 0.6 });
+    [523, 784, 1047].forEach((f, i) => tone({ f, type: "triangle", at: 0.5 + i * 0.1, r: 0.4, vol: 0.12, wet: 0.5 }));
+  },
   tick() {
     tone({ f: 1000, r: 0.08, vol: 0.12 });
   },

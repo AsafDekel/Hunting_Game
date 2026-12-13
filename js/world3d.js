@@ -13,6 +13,7 @@
 //    stands in front of them. Walking around is not tracked (that needs the native app).
 
 import * as THREE from "../vendor/three.bundle.js";
+import { ViewGun } from "./viewgun.js";
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];
@@ -555,9 +556,20 @@ export class World3D {
     catcher.rotation.x = -Math.PI / 2;
     catcher.receiveShadow = true;
     scene.add(catcher);
+    // invisible floor that hides whatever is below it (monsters ducking behind cover)
+    const floorMask = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshBasicMaterial({ colorWrite: false }));
+    floorMask.rotation.x = -Math.PI / 2;
+    floorMask.position.y = -0.002;
+    floorMask.renderOrder = -2;
+    scene.add(floorMask);
+    this.covers = [];
+    this.orbs = [];
+    this.attacks = false;
 
     this.root = new THREE.Group();
     scene.add(this.root);
+    this.gun = new ViewGun(scene.environment);
+    if (this._gunWanted) this.gun.visible = true;
     this.raycaster = new THREE.Raycaster();
     this._q = new THREE.Quaternion();
     this._lightCanvas = Object.assign(document.createElement("canvas"), { width: 16, height: 16 });
@@ -670,6 +682,10 @@ export class World3D {
     for (const m of this.monsters) this.root.remove(m.group);
     this.clusters = [];
     this.monsters = [];
+    for (const c of this.covers) this.scene.remove(c.mesh);
+    this.covers = [];
+    for (const o of this.orbs) this.scene.remove(o.group);
+    this.orbs = [];
 
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
     this.baseYaw = Math.atan2(fwd.x, -fwd.z);
@@ -718,12 +734,15 @@ export class World3D {
     this.nextSpawnAt = Infinity;
   }
 
+  /** Monsters from the player's own bank (loot monsters don't count). */
   aliveCount() {
-    return this.monsters.filter(m => !m.dying).length;
+    return this.monsters.filter(m => !m.dying && !m.loot).length;
   }
 
   /** Adds one monster: in front of the player for the first one, elsewhere (not where the last died) later. */
-  spawnMonster(first = false) {
+  spawnMonster(first = false, loot = null) {
+    const spot = this._pickCover(first);
+    if (spot) { this._spawnMonster(spot.yaw, null, spot, loot); return; }
     const viewYaw = this._currentYaw();
     let yaw;
     if (this.fallback) yaw = viewYaw + rand(-0.2, 0.2);
@@ -732,7 +751,7 @@ export class World3D {
       const avoid = this.lastKillYaw ?? viewYaw;
       do { yaw = viewYaw + rand(-2.4, 2.4); } while (Math.abs(Math.atan2(Math.sin(yaw - avoid), Math.cos(yaw - avoid))) < 0.9);
     }
-    this._spawnMonster(yaw);
+    this._spawnMonster(yaw, null, null, loot);
   }
 
   _currentYaw() {
@@ -741,7 +760,7 @@ export class World3D {
     return Math.atan2(fwd.x, -fwd.z);
   }
 
-  _spawnMonster(yaw, forcedKind) {
+  _spawnMonster(yaw, forcedKind, spot = null, loot = null) {
     // Floating monsters are more common: they look right even if the floor height is slightly off.
     const kind = forcedKind || pick(["puffer", "puffer", "jelly", "jelly", "slime", "slime", "imp"]);
     const m = MONSTERS[kind]();
@@ -759,6 +778,10 @@ export class World3D {
     m.hoverY = m.body.position.y;
     m.puffColor = m.mats[0]?.color ? "#" + m.mats[0].color.getHexString() : "#ffffff";
     m.dist = rand(2.6, 4.2);
+    m.rise = 0;
+    m.nextShot = performance.now() + rand(...this.cfg.monsterFirstShotMs);
+    if (spot) this._placeAtSpot(m, spot);
+    if (loot) this.setLoot(m, loot.id, loot.points);
     m.group.add(contactShadow(m.radius * 1.1));
     shade(m.group);
     m.group.traverse(o => { if (o.isMesh) o.userData.monster = m; });
@@ -767,6 +790,12 @@ export class World3D {
     m.born = performance.now();
     this.root.add(m.group);
     this.monsters.push(m);
+  }
+
+  /** First-person pistol at the bottom of the screen. */
+  showGun(on) {
+    this._gunWanted = on;
+    if (this.gun) this.gun.visible = on;
   }
 
   resize(w, h, videoW, videoH) {
@@ -783,6 +812,7 @@ export class World3D {
     this.camera.fov = fov;
     this.camera.aspect = screenAspect;
     this.camera.updateProjectionMatrix();
+    this.gun.resize(w, h);
     this._w = w; this._h = h;
   }
 
@@ -803,6 +833,7 @@ export class World3D {
     this.hemi.intensity = 0.35 + lum * 1.0;
     this.sun.intensity = 0.6 + lum * 1.8;
     this.renderer.toneMappingExposure = 0.8 + lum * 0.6;
+    this.gun.setLight(tint, lum);
   }
 
   /** `avoid`: screen rects of people; props behind them fade out. */
@@ -835,7 +866,8 @@ export class World3D {
     }
 
     // monsters
-    for (const m of [...this.monsters]) this._animateMonster(m, now, t);
+    for (const m of [...this.monsters]) { this._monsterAI(m, now); this._animateMonster(m, now, t); }
+    this._updateOrbs(now);
     if (now > this.nextGrowlAt && this.monsters.length) {
       this.nextGrowlAt = now + rand(6000, 12000);
       const m = pick(this.monsters);
@@ -854,21 +886,33 @@ export class World3D {
     }
     this._updatePuffs(now);
     this.renderer.render(this.scene, this.camera);
+    if (this.gun.visible) {
+      this.gun.update(now, this.oriented ? this.camera.quaternion : null);
+      this.gun.render(this.renderer);
+    }
   }
 
   _animateMonster(m, now, t) {
     const appear = Math.min(1, (now - m.born) / 450);
     // Monsters stand still on their spot and occasionally teleport (no sliding over the floor).
-    if (!m.dying && now > m.nextTeleport) {
+    if (!m.dying && now > m.nextTeleport && !m.charging) {
       m.teleportAt = now;
       m.nextTeleport = now + rand(7000, 14000);
       this._puff(m.group.position.clone().setY(m.height * 0.5), m.puffColor);
-      m.yaw = m.homeYaw + rand(-0.5, 0.5) * (this.fallback ? 0.4 : 1);
-      m.dist = rand(2.6, 4.2);
+      const spot = this._pickCover(false, m);
+      if (spot) this._placeAtSpot(m, spot);
+      else {
+        m.spot = null;
+        m.yaw = m.homeYaw + rand(-0.5, 0.5) * (this.fallback ? 0.4 : 1);
+        m.dist = rand(2.6, 4.2);
+      }
       this.onEvent?.("teleport", {});
     }
     const x = Math.sin(m.yaw) * m.dist, z = -Math.cos(m.yaw) * m.dist;
-    m.group.position.set(x, 0, z);
+    // behind cover: duck down, rise up to shoot
+    const riseTarget = m.charging || now - (m.lastShot || -1e9) < 700 || m.dying ? 1 : 0;
+    m.rise += (riseTarget - m.rise) * 0.12;
+    m.group.position.set(x, m.spot && m.spot.duck ? -m.spot.duck * (1 - m.rise) : 0, z);
     // Turn towards a gaze target: mostly the player, sometimes look around.
     if (now > m.nextGaze) {
       m.nextGaze = now + rand(1500, 4000);
@@ -893,10 +937,13 @@ export class World3D {
       else e.rotation.set(0, 0, 0);
     }
     const hurt = now - m.hurtAt < 200;
+    const charge = m.charging ? Math.min(1, (now - m.charging) / this.cfg.monsterChargeMs) : 0;
     for (const mat of m.mats) {
       if (hurt) { mat.emissive.set("#ff2020"); mat.emissiveIntensity = 1.2; }
+      else if (charge) { mat.emissive.set(ORB_COLOR); mat.emissiveIntensity = 0.3 + charge * (0.8 + Math.sin(now / 40) * 0.3); }
       else { mat.emissive.copy(mat.userData.baseE); mat.emissiveIntensity = mat.userData.baseI; }
     }
+    if (m.lootMesh) { m.lootMesh.rotation.y = t * 1.5; m.lootMesh.position.y = m.height + 0.12 + Math.sin(t * 3) * 0.03; }
     let s = appear;
     const sinceTp = now - (m.teleportAt || -1e9);
     if (sinceTp < 400) s *= Math.min(1, sinceTp / 400);
@@ -906,7 +953,7 @@ export class World3D {
       m.group.rotation.y += k * 6;
       if (k >= 1) { this.root.remove(m.group); this.monsters = this.monsters.filter(x => x !== m); return; }
     }
-    m.group.scale.setScalar(Math.max(0.001, s));
+    m.group.scale.setScalar(Math.max(0.001, s * (1 + charge * 0.12)));
   }
 
   /** Small particle puff (teleport / death). */
@@ -942,11 +989,299 @@ export class World3D {
     return { x: (p.x + 1) / 2 * this._w, y: (1 - p.y) / 2 * this._h, visible: p.z < 1 && p.z > -1 };
   }
 
+  // ------------------------------------------------------------------ cover
+
+  /** World direction of a screen point, as seen with camera rotation q. */
+  _rayDir(x, y, q) {
+    const cam = this._tmpCam || (this._tmpCam = this.camera.clone());
+    cam.fov = this.camera.fov; cam.aspect = this.camera.aspect; cam.updateProjectionMatrix();
+    cam.position.copy(this.camera.position);
+    cam.quaternion.copy(q || this.camera.quaternion);
+    cam.updateMatrixWorld(true);
+    return new THREE.Vector3((x / this._w) * 2 - 1, -(y / this._h) * 2 + 1, 0.5).unproject(cam).sub(cam.position).normalize();
+  }
+
+  /**
+   * A piece of real furniture seen by the camera (box in screen pixels, camera rotation q when seen).
+   * It becomes an invisible 3D block: it hides what is behind it, and monsters hide behind it.
+   */
+  addCover(box, q, label) {
+    if (!this._ready || !this.oriented || !q || !this._w) return;
+    const kind = COVER_KINDS[label];
+    if (!kind) return;
+    const fh = this.floorHeight;
+    const bottomCut = box.y + box.h > this._h - 6, topCut = box.y <= 6;
+    let px, pz, height;
+    if (!bottomCut) {
+      // distance from where it stands on the floor
+      const bottom = this._rayDir(box.x + box.w / 2, box.y + box.h, q);
+      if (bottom.y > -0.08) return;                           // looking too flat to measure distance
+      const tt = fh / -bottom.y;
+      px = bottom.x * tt; pz = bottom.z * tt;
+    } else {
+      // close furniture cut by the screen edge: use its top and a typical height
+      if (topCut) return;
+      const top = this._rayDir(box.x + box.w / 2, box.y, q);
+      const drop = fh - kind.typH;
+      if (top.y > -0.04 || drop <= 0.05) return;
+      const tt = drop / -top.y;
+      px = top.x * tt; pz = top.z * tt;
+      height = kind.typH;
+    }
+    const dist = Math.hypot(px, pz);
+    if (dist < 0.8 || dist > 6) return;
+    const yb = Math.min(box.y + box.h, this._h - 1);
+    const l = this._rayDir(box.x, yb, q), r = this._rayDir(box.x + box.w, yb, q);
+    const span = Math.abs(angDiff(Math.atan2(l.x, -l.z), Math.atan2(r.x, -r.z)));
+    const width = Math.min(3.2, Math.max(0.35, span * dist));
+    if (height === undefined) {
+      height = kind.maxH;
+      if (!topCut) {
+        const top = this._rayDir(box.x + box.w / 2, box.y, q);
+        height = Math.min(kind.maxH, Math.max(0.3, fh + top.y * (dist / (Math.hypot(top.x, top.z) || 1e-6))));
+      }
+    }
+    const yaw = Math.atan2(px, -pz);
+    const near = this.covers.find(c => Math.abs(angDiff(c.yaw, yaw)) < 0.18 && Math.abs(c.dist - dist) < 0.9);
+    if (near) {
+      const a = 0.3;
+      near.yaw = near.yaw + angDiff(near.yaw, yaw) * a;
+      near.dist += (dist - near.dist) * a;
+      near.width += (width - near.width) * a;
+      near.height += (height - near.height) * a;
+      near.count++;
+      near.seenAt = performance.now();
+      this._shapeCover(near);
+      return;
+    }
+    if (this.covers.length >= 10) return;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ colorWrite: false }));
+    mesh.renderOrder = -1;
+    const c = { mesh, yaw, dist, width, height, depth: kind.depth, label, count: 1, seenAt: performance.now(), virtual: false };
+    this._shapeCover(c);
+    this.scene.add(mesh);
+    this.covers.push(c);
+  }
+
+  _shapeCover(c) {
+    const d = c.dist + c.depth / 2;
+    c.mesh.scale.set(c.width, c.height, c.depth);
+    c.mesh.position.set(Math.sin(c.yaw) * d, c.height / 2, -Math.cos(c.yaw) * d);
+    c.mesh.rotation.y = -c.yaw;
+    c.mesh.visible = c.count >= 2 || this.debugCovers;
+    if (this.debugCovers) { c.mesh.material.colorWrite = true; c.mesh.material.color?.set(0xff00ff); c.mesh.material.transparent = true; c.mesh.material.opacity = 0.35; }
+  }
+
+  /** Hiding places: real furniture (seen at least twice) and the virtual props. */
+  _hidingSpots() {
+    const spots = this.covers.filter(c => c.count >= 2).map(c => ({ ...c, weight: 3, ref: c }));
+    if (!this.fallback) for (const cl of this.clusters) {
+      const b = new THREE.Box3().setFromObject(cl.group);
+      const size = b.getSize(new THREE.Vector3());
+      if (size.y < 0.3) continue;
+      const pos = cl.group.position;
+      const r = Math.max(size.x, size.z) / 2;
+      spots.push({ yaw: Math.atan2(pos.x, -pos.z), dist: Math.hypot(pos.x, pos.z) - r, width: r * 2, height: size.y, depth: r * 2, virtual: true, weight: 1, ref: cl });
+    }
+    return spots;
+  }
+
+  /** A free hiding spot: in view for the first monster, otherwise preferably out of view. */
+  _pickCover(first, self = null) {
+    const spots = this._hidingSpots().filter(sp => !this.monsters.some(m => m !== self && !m.dying && m.spot && m.spot.ref === sp.ref));
+    if (!spots.length) return null;
+    const view = this._currentYaw();
+    const scored = spots.map(sp => {
+      const off = Math.abs(angDiff(sp.yaw, view));
+      let w = sp.weight;
+      if (first) w *= off < 0.6 ? 4 : 0.3;
+      else w *= off > 0.8 ? 2 : 0.6;
+      if (self && self.spot && self.spot.ref === sp.ref) w *= 0.4;
+      return { sp, w };
+    });
+    let total = scored.reduce((a, b) => a + b.w, 0), r = Math.random() * total;
+    for (const x of scored) { if ((r -= x.w) <= 0) return x.sp; }
+    return scored[0].sp;
+  }
+
+  /** Puts a monster behind a hiding spot: ducking behind it, or peeking out at its side. */
+  _placeAtSpot(m, sp) {
+    const side = Math.random() < this.cfg.monsterPeekSideChance;
+    const halfAng = Math.atan2(sp.width / 2, sp.dist);
+    if (side) {
+      const sgn = Math.random() < 0.5 ? -1 : 1;
+      m.yaw = sp.yaw + sgn * (halfAng + Math.atan2(m.radius * 0.35, sp.dist));
+      m.dist = sp.dist + sp.depth * 0.55;
+      m.spot = { ref: sp.ref, duck: 0 };
+    } else {
+      m.yaw = sp.yaw + rand(-0.4, 0.4) * halfAng;
+      m.dist = sp.dist + sp.depth + m.radius * 0.6 + 0.1;
+      // duck so about a third sticks out above the cover; rises fully to shoot
+      const top = m.hover ? m.hoverY + m.height * 0.5 : m.height;
+      const duck = Math.max(0, top - sp.height - top * 0.35);
+      m.spot = { ref: sp.ref, duck };
+    }
+    m.homeYaw = m.yaw;
+  }
+
+  // ------------------------------------------------------------------ monsters shooting back
+
+  _monsterAI(m, now) {
+    if (m.dying || now - m.born < 1500) { m.charging = 0; return; }
+    if (!this.attacks) { m.charging = 0; m.nextShot = Math.max(m.nextShot, now + 2000); return; }
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    const to = m.group.position.clone().setY(m.height * 0.5).sub(this.camera.position).normalize();
+    const inView = fwd.angleTo(to) < (this.cfg.monsterSightDeg * Math.PI) / 180;
+    if (!m.charging) {
+      // only monsters you are looking at shoot: they "see" you; first shot soon after you see them
+      if (!inView) { m.nextShot = Math.max(m.nextShot, now + rand(1200, 2600)); return; }
+      if (now > m.nextShot && this.orbs.length < this.cfg.maxOrbs) {
+        m.charging = now;
+        this.onEvent?.("monsterCharge", { pan: this._pan(m.group.position) });
+      }
+    } else if (now - m.charging > this.cfg.monsterChargeMs) {
+      this._launchOrb(m, now);
+      m.charging = 0;
+      m.lastShot = now;
+      m.nextShot = now + rand(...this.cfg.monsterShotMs);
+    }
+  }
+
+  /** Give the player a moment (after coming back to life). */
+  delayShots(ms) {
+    const now = performance.now();
+    for (const m of this.monsters) { m.charging = 0; m.nextShot = Math.max(m.nextShot, now + ms + rand(0, 3000)); }
+  }
+
+  _pan(pos) {
+    const s = this._toScreen(pos);
+    return Math.max(-1, Math.min(1, (s.x - this._w / 2) / (this._w / 2)));
+  }
+
+  _launchOrb(m, now) {
+    const start = m.group.position.clone();
+    start.y += (m.hover ? m.hoverY : m.height * 0.6);
+    const miss = Math.random() < this.cfg.orbMissChance;
+    const end = this.camera.position.clone();
+    if (miss) {
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
+      end.addScaledVector(right, (Math.random() < 0.5 ? -1 : 1) * rand(0.5, 0.8)).add(new THREE.Vector3(0, rand(-0.2, 0.3), 0));
+    } else end.y -= 0.08;
+    // energy ball: hot core, swirling flare, soft glow (all additive sprites, no flat discs)
+    const g = new THREE.Group();
+    const mk = (tex, color, size, opacity = 1) => {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity }));
+      sp.scale.setScalar(size);
+      g.add(sp);
+      return sp;
+    };
+    const glow = mk(orbTexture(), ORB_COLOR, 0.5, 0.75);
+    const flare = mk(flareTexture(), ORB_COLOR, 0.34, 0.9);
+    mk(coreTexture(), "#ffffff", 0.16);
+    g.position.copy(start);
+    this.scene.add(g);
+    const trail = [];
+    for (let i = 0; i < 7; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: orbTexture(), color: ORB_COLOR, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
+      sp.scale.setScalar(0.26 * (1 - i / 8));
+      this.scene.add(sp);
+      trail.push(sp);
+    }
+    const dur = (start.distanceTo(end) / this.cfg.orbSpeed) * 1000;
+    const o = { id: Math.random().toString(36).slice(2), group: g, glow, flare, start, end, born: now, dur, miss, trail, hist: [], monster: m };
+    this.orbs.push(o);
+    this._puff(start, ORB_COLOR);
+    this.onEvent?.("monsterShot", { pan: this._pan(start) });
+  }
+
+  _removeOrb(o) {
+    this.scene.remove(o.group);
+    for (const sp of o.trail) this.scene.remove(sp);
+    this.orbs = this.orbs.filter(x => x !== o);
+  }
+
+  _updateOrbs(now) {
+    for (const o of [...this.orbs]) {
+      const p = Math.min(1, (now - o.born) / o.dur);
+      const pos = o.start.clone().lerp(o.end, p);
+      pos.y += Math.sin(p * Math.PI) * 0.22;
+      o.group.position.copy(pos);
+      o.glow.scale.setScalar(0.5 + Math.sin(now / 45) * 0.07);
+      o.flare.material.rotation = now / 120;
+      o.hist.unshift(pos.clone());
+      if (o.hist.length > 14) o.hist.pop();
+      o.trail.forEach((sp, i) => {
+        const h = o.hist[Math.min(o.hist.length - 1, i * 2 + 1)];
+        sp.position.copy(h);
+        sp.material.opacity = 0.6 * (1 - i / o.trail.length);
+      });
+      if (p >= 1) {
+        this._removeOrb(o);
+        if (!o.miss && this.attacks) this.onEvent?.("playerHit", { pan: this._pan(o.start), monster: o.monster });
+        else this.onEvent?.("orbMiss", { pan: this._pan(o.start) });
+      }
+    }
+  }
+
+  /** A monster shot under a screen point (they can be shot down), or null. */
+  orbAt(x, y) {
+    let best = null, bd = Infinity;
+    for (const o of this.orbs) {
+      const s = this._toScreen(o.group.position);
+      if (!s.visible) continue;
+      const d = o.group.position.distanceTo(this.camera.position);
+      const r = Math.max(44, (0.3 / d) * (this._h / (2 * Math.tan((this.camera.fov * Math.PI) / 360))));
+      const dd = Math.hypot(s.x - x, s.y - y);
+      if (dd < r && dd < bd) { bd = dd; best = { orb: o, x: s.x, y: s.y }; }
+    }
+    return best;
+  }
+
+  destroyOrb(o) {
+    if (!this.orbs.includes(o)) return;
+    this._puff(o.group.position.clone(), ORB_COLOR);
+    this._removeOrb(o);
+  }
+
+  // ------------------------------------------------------------------ loot
+
+  /** The monster carries stolen points: a gold bag spins over its head. */
+  setLoot(m, id, points) {
+    m.loot = { id, points };
+    m.hp = Math.max(m.hp, 2);
+    if (m.lootMesh) return;
+    const bag = new THREE.Group();
+    const gold = new THREE.MeshStandardMaterial({ color: 0xffc23a, metalness: 0.9, roughness: 0.25, emissive: 0x553300, emissiveIntensity: 0.4 });
+    const sack = new THREE.Mesh(new THREE.SphereGeometry(0.1, 20, 16), gold);
+    sack.scale.set(1, 0.9, 1);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.05, 0.06, 12), gold);
+    neck.position.y = 0.1;
+    const knot = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.012, 8, 16), new THREE.MeshStandardMaterial({ color: 0x8a1c1c, roughness: 0.6 }));
+    knot.position.y = 0.13; knot.rotation.x = Math.PI / 2;
+    bag.add(sack, neck, knot);
+    m.lootMesh = bag;
+    m.group.add(bag);
+  }
+
+  hasLoot(id) {
+    return this.monsters.some(m => m.loot && m.loot.id === id && !m.dying);
+  }
+
+  lootMonsters() {
+    return this.monsters.filter(m => m.loot && !m.dying);
+  }
+
+  screenOf(m) {
+    return this._toScreen(m.group.position.clone().setY(m.group.position.y + m.height + 0.3));
+  }
+
   /** Monster under a screen point (raycast), or null. */
   monsterAt(x, y) {
     if (!this._ready || !this.monsters.length) return null;
     this.raycaster.setFromCamera(new THREE.Vector2((x / this._w) * 2 - 1, -(y / this._h) * 2 + 1), this.camera);
-    const hits = this.raycaster.intersectObjects(this.monsters.filter(m => !m.dying).map(m => m.group), true);
+    const blockers = [...this.covers.filter(c => c.count >= 2).map(c => c.mesh), ...this.clusters.map(c => c.group)];
+    const hits = this.raycaster.intersectObjects([...this.monsters.filter(m => !m.dying).map(m => m.group), ...blockers], true);
+    // the first thing on the line must be the monster (not the sofa / crate it hides behind)
     const m = hits.length ? hits[0].object.userData.monster : null;
     if (!m) return null;
     const s = this._toScreen(m.group.position.clone().setY(m.height * 0.55));
@@ -964,10 +1299,76 @@ export class World3D {
       m.dying = now;
       this._puff(m.group.position.clone().setY(m.height * 0.5), m.puffColor);
       this.lastKillYaw = m.yaw;
-      return { killed: true, pan, x: s.x, y: s.y };
+      return { killed: true, pan, x: s.x, y: s.y, loot: m.loot || null };
     }
     return { killed: false, pan, x: s.x, y: s.y };
   }
+}
+
+const ORB_COLOR = "#ff3d6e";
+const COVER_KINDS = {
+  couch: { depth: 0.9, maxH: 1.0, typH: 0.85 },
+  bed: { depth: 1.8, maxH: 0.8, typH: 0.55 },
+  "dining table": { depth: 0.9, maxH: 0.85, typH: 0.75 },
+  chair: { depth: 0.5, maxH: 1.0, typH: 0.9 },
+  "potted plant": { depth: 0.4, maxH: 1.3, typH: 0.8 }
+};
+function angDiff(a, b) { return Math.atan2(Math.sin(b - a), Math.cos(b - a)); }
+
+let _orbTex = null;
+function orbTexture() {
+  if (_orbTex) return _orbTex;
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d");
+  const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0, "rgba(255,255,255,1)");
+  grad.addColorStop(0.2, "rgba(255,255,255,0.85)");
+  grad.addColorStop(0.5, "rgba(255,255,255,0.3)");
+  grad.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  _orbTex = new THREE.CanvasTexture(c);
+  _orbTex.colorSpace = THREE.SRGBColorSpace;
+  return _orbTex;
+}
+
+let _coreTex = null, _flareTex = null;
+function coreTexture() {
+  if (_coreTex) return _coreTex;
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d");
+  const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0, "rgba(255,255,255,1)");
+  grad.addColorStop(0.35, "rgba(255,230,240,0.95)");
+  grad.addColorStop(0.6, "rgba(255,120,170,0.5)");
+  grad.addColorStop(1, "rgba(255,60,120,0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  _coreTex = new THREE.CanvasTexture(c);
+  _coreTex.colorSpace = THREE.SRGBColorSpace;
+  return _coreTex;
+}
+function flareTexture() {
+  if (_flareTex) return _flareTex;
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d");
+  g.translate(64, 64);
+  // curved energy arms
+  for (let i = 0; i < 5; i++) {
+    g.rotate((Math.PI * 2) / 5);
+    const grad = g.createLinearGradient(0, 0, 60, 0);
+    grad.addColorStop(0, "rgba(255,255,255,0.9)");
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+    g.strokeStyle = grad;
+    g.lineWidth = 6;
+    g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(30, 18, 60, 6); g.stroke();
+  }
+  _flareTex = new THREE.CanvasTexture(c);
+  _flareTex.colorSpace = THREE.SRGBColorSpace;
+  return _flareTex;
 }
 
 function collectMaterials(group) {
