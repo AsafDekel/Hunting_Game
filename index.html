@@ -31,11 +31,17 @@
 
   <section id="screen-profile" class="screen center" hidden>
     <div class="logo"><span class="ring"></span>FaceTag</div>
-    <p class="muted">כל מי שנרשם הוא חלק מהמשחק, גם כשהאתר סגור. ההרשמה כוללת שני שלבים: צילום עצמי מכמה זוויות, ואחר כך חבר מצלם אותך מרחוק. בלי שני השלבים אי אפשר לשחק.</p>
+    <p id="login-intro" class="muted"></p>
     <form id="profile-form" class="stack">
-      <input id="profile-name" placeholder="איך קוראים לך?" autocomplete="off" maxlength="30" required>
-      <button class="primary" type="submit">המשך</button>
+      <input id="login-phone" type="tel" inputmode="tel" placeholder="מספר טלפון, למשל 050-1234567" autocomplete="tel" required>
+      <div id="name-row" class="stack" hidden>
+        <p class="muted small-text">חשבון חדש! איך קוראים לך?</p>
+        <input id="profile-name" placeholder="השם שלך במשחק" autocomplete="off" maxlength="30">
+      </div>
+      <p id="login-error" class="error-text"></p>
+      <button id="btn-login" class="primary" type="submit">המשך</button>
     </form>
+    <p class="muted small-text">אחרי ההרשמה: צילום עצמי מכמה זוויות, וחבר שמצלם אותך מרחוק.</p>
   </section>
 
   <section id="screen-capture" class="screen center" hidden>
@@ -122,7 +128,7 @@
         <button id="btn-switch-user" class="danger">החלף משתמש (רישום שחקן חדש בטלפון הזה)</button>
       </div>
     </details>
-    <p class="version">FaceTag · גרסה 7</p>
+    <p class="version">FaceTag · גרסה 8</p>
   </section>
 
   <section id="screen-scores" class="screen" hidden>
@@ -148,6 +154,8 @@
       <div class="stats" dir="rtl">
         <div id="hud-score">נקודות: 0</div>
         <div id="hud-nearby" class="small-text"></div>
+        <div id="hud-monsters" class="small-text"></div>
+        <button id="btn-aim-mode" class="chip" type="button">🔫 יד</button>
       </div>
     </div>
     <div id="game-feedback" class="feedback" hidden></div>

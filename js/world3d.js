@@ -692,9 +692,8 @@ export class World3D {
       this.root.add(group);
       this.clusters.push({ group, fade: 1, materials: collectMaterials(group) });
     });
-    const first = fallback ? 1 : 2;
-    for (let i = 0; i < first; i++) this._spawnMonster(this.baseYaw + (fallback ? rand(-0.15, 0.15) : i === 0 ? rand(-0.25, 0.25) : rand(1.5, 4.7)));
-    this.nextSpawnAt = performance.now() + rand(...this.cfg.monsterRespawnMs);
+    // Monsters are added by the game (monster bank), see spawnMonster().
+    this.nextSpawnAt = Infinity;
     this.nextGrowlAt = performance.now() + 4000;
   }
 
@@ -717,6 +716,29 @@ export class World3D {
       m.homeYaw = (i - 1) * 0.3; m.dist = 3.4; m.born = -1e9;
     });
     this.nextSpawnAt = Infinity;
+  }
+
+  aliveCount() {
+    return this.monsters.filter(m => !m.dying).length;
+  }
+
+  /** Adds one monster: in front of the player for the first one, elsewhere (not where the last died) later. */
+  spawnMonster(first = false) {
+    const viewYaw = this._currentYaw();
+    let yaw;
+    if (this.fallback) yaw = viewYaw + rand(-0.2, 0.2);
+    else if (first) yaw = viewYaw + rand(-0.3, 0.3);
+    else {
+      const avoid = this.lastKillYaw ?? viewYaw;
+      do { yaw = viewYaw + rand(-2.4, 2.4); } while (Math.abs(Math.atan2(Math.sin(yaw - avoid), Math.cos(yaw - avoid))) < 0.9);
+    }
+    this._spawnMonster(yaw);
+  }
+
+  _currentYaw() {
+    if (!this._ready) return this.baseYaw || 0;
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    return Math.atan2(fwd.x, -fwd.z);
   }
 
   _spawnMonster(yaw, forcedKind) {
@@ -814,11 +836,6 @@ export class World3D {
 
     // monsters
     for (const m of [...this.monsters]) this._animateMonster(m, now, t);
-    if (this.monsters.filter(m => !m.dying).length < this.cfg.monsterMax && now > this.nextSpawnAt) {
-      const away = this.lastKillYaw ?? this.baseYaw;
-      this._spawnMonster(this.fallback ? this.baseYaw + rand(-0.25, 0.25) : away + (Math.random() < 0.5 ? -1 : 1) * rand(1.2, 3.0));
-      this.nextSpawnAt = now + rand(...this.cfg.monsterRespawnMs);
-    }
     if (now > this.nextGrowlAt && this.monsters.length) {
       this.nextGrowlAt = now + rand(6000, 12000);
       const m = pick(this.monsters);
@@ -947,7 +964,6 @@ export class World3D {
       m.dying = now;
       this._puff(m.group.position.clone().setY(m.height * 0.5), m.puffColor);
       this.lastKillYaw = m.yaw;
-      this.nextSpawnAt = Math.max(this.nextSpawnAt, now + rand(...this.cfg.monsterRespawnMs));
       return { killed: true, pan, x: s.x, y: s.y };
     }
     return { killed: false, pan, x: s.x, y: s.y };

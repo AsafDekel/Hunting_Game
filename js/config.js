@@ -22,6 +22,7 @@ export const CONFIG = {
   matchSim: 0.40,          // minimum median similarity to identify a player
   impostorGap: 0.15,       // a player's threshold is raised to (closest other player + this)
   maxPlayerThreshold: 0.60,
+  selfDuplicateSim: 0.5,   // other accounts this similar to YOUR face are treated as you (duplicate accounts)
   minMarginSim: 0.10,      // best player must beat the second best by this much
   uncertainBand: 0.10,     // just below a threshold = "scanning", not NPC (avoids tagging a player as NPC)
   voteFrames: 5,           // good-quality frames used for the median
@@ -89,9 +90,24 @@ export const CONFIG = {
   sittingHeight: 1.0,
   videoLatencyMs: 50,         // camera preview delay; the 3D world is delayed to match
   fastTurnDegPerSec: 70,      // pause face scanning while the phone turns faster than this
-  monsterMax: 3,
+  // --- finger-gun aiming (MediaPipe Hands)
+  handModelComplexity: 1,   // 0 = faster/less accurate, 1 = full model
+  handFps: 12,
+  handIndexMin: 1.05,       // index tip this much farther from the wrist than its middle joint = straight
+  handCurledMax: 0.95,      // other fingers below this = curled
+  thumbUp: 0.58,            // thumb away from the hand (armed)
+  thumbDown: 0.5,           // thumb folded onto the hand (shoot)
+  thumbDropRatio: 0.78,     // ...and dropped to below this part of its recent highest position
+  handShotCooldownMs: 700,
+  aimBackMs: 180,
+  aimSmoothing: 0.55,       // 1 = raw hand, lower = steadier laser           // shoot where you aimed this long before the thumb moved
+  handLostMs: 1200,         // no hand for this long → crosshair + fire button come back
+  recoilDeg: 9,
+  recoilMs: 320,
+  monsterMax: 3,            // most monsters a player can have waiting
+  monsterGrantMs: 180000,   // a new monster every 3 minutes (also while the app is closed)
+  stepBonusMs: 1500,        // each step while walking brings the next one 1.5 s sooner
   worldClusters: 6,          // small groups of props around the player (not everywhere)
-  monsterRespawnMs: [8000, 16000],
 
   // --- game / location ---
   nearbyRadiusMeters: 100,

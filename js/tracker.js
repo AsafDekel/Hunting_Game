@@ -64,8 +64,10 @@ export function decideIdentity(frames, candidates, cfg) {
   const best = { name: top.c.name, sim: top.med, threshold: top.c.threshold };
   const clear = !second || top.med - second.med >= cfg.minMarginSim;
   if (top.med >= top.c.threshold && clear && ageOk(trackAge, top.c.age, cfg)) {
-    return { kind: "player", playerId: top.c.id, name: top.c.name, best };
+    return { kind: "player", playerId: top.c.id, name: top.c.name, best, self: !!top.c.self };
   }
+  // Looks like the shooter himself, even if not certain: never an NPC target.
+  if (top.c.self && top.med >= cfg.matchSim - cfg.uncertainBand) return { kind: "unknown", best, self: true };
   return { kind: "unknown", best };
 }
 
@@ -169,6 +171,7 @@ export class PersonTracker {
         name: prev ? prev.name : null,
         best: prev ? prev.best : null,
         embedding: prev ? prev.embedding : null,
+        self: prev ? prev.self : false,
         newTag: false,
         promoted: false
       };
@@ -176,8 +179,9 @@ export class PersonTracker {
       if (goodFace) {
         const d = decideIdentity(frames, candidates, cfg);
         t.best = d.best;
+        if (d.self) t.self = true;
         if (d.kind === "player" && t.kind !== "player") {
-          t.promoted = t.kind === "npc";
+          t.promoted = t.kind === "npc" && !d.self;
           t.kind = "player";
           t.playerId = d.playerId;
           t.name = d.name;

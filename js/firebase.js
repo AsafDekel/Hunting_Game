@@ -6,9 +6,12 @@ import {
 import { firebaseConfig } from "./config.js";
 import { encode, decode } from "./signature.js";
 
-// Firestore layout (same as the iPhone version):
-//   players/{uid}: name, available, signatureEnrolled[], signatureRecent[], lat, lon, accuracy, locationAt
-//   hits/{id}:     shooterId, shooterName, targetId, targetName, seen, createdAt
+// Firestore layout:
+//   players/{pid}: pid = "p_" + SHA-256(phone) — the account survives clearing the browser.
+//                  authUid (the Firebase sign-in that currently owns it), name, available,
+//                  signature*, lat, lon, accuracy, locationAt, phoneLast4
+//                  Older accounts were keyed by the sign-in uid; they get migratedTo = new pid.
+//   hits/{id}:     shooterId, shooterName, targetId, targetName, kind, points, seen, createdAt
 
 let app = null, auth = null, db = null;
 
@@ -38,6 +41,8 @@ function playerFromDoc(id, d) {
   return {
     id,
     name: d.name,
+    authUid: d.authUid || null,
+    migratedTo: d.migratedTo || null,
     available: d.available !== false,
     lat: typeof d.lat === "number" ? d.lat : null,
     lon: typeof d.lon === "number" ? d.lon : null,
@@ -62,8 +67,29 @@ export async function fetchAllPlayers() {
   return snap.docs.map(s => playerFromDoc(s.id, s.data())).filter(Boolean);
 }
 
-export async function saveProfile(uid, name) {
-  await setDoc(doc(db, "players", uid), { name, available: true, updatedAt: serverTimestamp() }, { merge: true });
+/** Account currently owned by this sign-in (if any). */
+export async function findPlayerByAuth(uid) {
+  const snap = await getDocs(query(collection(db, "players"), where("authUid", "==", uid)));
+  const docs = snap.docs.filter(d => !d.data().migratedTo);
+  return docs.length ? playerFromDoc(docs[0].id, docs[0].data()) : null;
+}
+
+export async function createPlayer(pid, { name, authUid, phoneLast4 }) {
+  await setDoc(doc(db, "players", pid), { name, authUid, phoneLast4, available: true, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+}
+
+/** Take over an existing account on this device (after the face check). */
+export async function claimPlayer(pid, authUid) {
+  await updateDoc(doc(db, "players", pid), { authUid, reclaimedAt: serverTimestamp() });
+}
+
+/** Move an old uid-keyed account to its phone-based id. */
+export async function migrateLegacy(legacyId, pid, authUid, phoneLast4) {
+  const snap = await getDoc(doc(db, "players", legacyId));
+  if (!snap.exists()) return;
+  const data = snap.data();
+  await setDoc(doc(db, "players", pid), { ...data, authUid, phoneLast4, migratedFrom: legacyId, updatedAt: serverTimestamp() });
+  await updateDoc(doc(db, "players", legacyId), { available: false, migratedTo: pid });
 }
 
 export async function saveSignature(uid, sig) {

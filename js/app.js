@@ -5,6 +5,9 @@ import { emptySignature, isEmpty, allSamples, simTo, maxCross, withRecent, withA
 import { PersonTracker, buildEntities, containsPoint, prepareCandidates } from "./tracker.js";
 import { distanceMeters, watchLocation } from "./geo.js";
 import { play, say, unlockAudio } from "./sound.js";
+import { normalizePhone, playerIdForPhone } from "./account.js";
+import { MonsterBank, StepCounter } from "./monsters.js";
+import { loadHands, detectHand, FingerGun } from "./hand.js";
 import { World3D } from "./world3d.js";
 import { splatter, floatText, drawEffects, clearEffects } from "./effects.js";
 
@@ -13,7 +16,10 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const TAU = Math.PI * 2;
 
 const state = {
-  uid: null,
+  uid: null,              // Firebase sign-in (changes if the browser is cleared)
+  pid: null,              // player account id (from the phone number; stable)
+  legacy: null,           // old uid-keyed account to migrate
+  claim: null,            // existing account being verified by face
   me: null,               // {id, name, available, lat, lon, signature}
   location: null,
   locationError: null,
@@ -44,7 +50,7 @@ const currentModel = sig => sig && sig.model === CONFIG.signatureModel && !isEmp
 const hasAssisted = sig => (sig?.assisted || []).length >= Math.ceil(CONFIG.assistSamples * 0.75);
 const readyToPlay = sig => currentModel(sig) && hasAssisted(sig);
 
-const lastCheckKey = () => `facetag:lastFaceCheck:${state.uid}`;
+const lastCheckKey = () => `facetag:lastFaceCheck:${state.pid}`;
 function faceCheckDue() {
   const last = Number(localStorage.getItem(lastCheckKey()) || 0);
   return Date.now() - last > CONFIG.faceCheckIntervalMs;
@@ -66,12 +72,17 @@ async function boot() {
     state.uid = await fb.waitForUser();
     await loadModels(step => { $("loading-text").textContent = `טוען ${step}…`; });
     $("loading-text").textContent = "טוען פרופיל…";
-    state.me = await fb.fetchPlayer(state.uid);
+    state.me = await fb.findPlayerByAuth(state.uid);
+    if (!state.me) {
+      const legacy = await fb.fetchPlayer(state.uid); // account from before phone numbers
+      state.legacy = legacy && !legacy.migratedTo && !legacy.authUid ? legacy : null;
+    }
   } catch (e) {
     return fail("הטעינה נכשלה. בדוק את החיבור לאינטרנט ונסה שוב.", e);
   }
 
-  if (!state.me) return show("profile");
+  if (!state.me) return showLogin();
+  state.pid = state.me.id;
   afterLogin();
   routeAfterSignature();
 }
@@ -87,7 +98,7 @@ function routeAfterSignature() {
 
 function afterLogin() {
   startLocation();
-  if (!state.hitsUnsub) state.hitsUnsub = fb.listenForHits(state.uid, onHit);
+  if (!state.hitsUnsub) state.hitsUnsub = fb.listenForHits(state.pid, onHit);
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -117,7 +128,7 @@ function maybeUpload(pos, force) {
   const last = state.lastUpload;
   if (!force && last && pos.time - last.time < CONFIG.locationUploadMinMs && distanceMeters(pos, last) < CONFIG.locationUploadMinMeters) return;
   state.lastUpload = pos;
-  fb.updateLocation(state.uid, pos).catch(e => console.warn("location upload", e));
+  if (state.pid) fb.updateLocation(state.pid, pos).catch(e => console.warn("location upload", e));
 }
 
 function renderLocation() {
@@ -127,19 +138,66 @@ function renderLocation() {
   else el.textContent = "מחפש מיקום…";
 }
 
-// ---------------------------------------------------------------- profile
+// ---------------------------------------------------------------- login (phone number)
+
+function showLogin() {
+  show("profile");
+  $("login-error").textContent = "";
+  $("name-row").hidden = true;
+  $("login-intro").textContent = state.legacy
+    ? `שלום ${state.legacy.name}! כדי שהחשבון שלך יישמר גם אם תנקה את הדפדפן, הוסף מספר טלפון. הוא משמש רק כמזהה.`
+    : "הכנס מספר טלפון. הוא המזהה שלך במשחק: אם תנקה את הדפדפן או תחליף מכשיר, תוכל לחזור לחשבון שלך.";
+  const saved = localStorage.getItem("facetag:phone");
+  if (saved) $("login-phone").value = saved;
+}
+
+async function enterAccount(player) {
+  state.me = player;
+  state.pid = player.id;
+  afterLogin();
+  routeAfterSignature();
+}
 
 $("profile-form").addEventListener("submit", async e => {
   e.preventDefault();
-  const name = $("profile-name").value.trim();
-  if (!name) return;
+  const err = t => { $("login-error").textContent = t; };
+  const phone = normalizePhone($("login-phone").value);
+  if (!phone) return err("מספר הטלפון לא נראה תקין");
+  localStorage.setItem("facetag:phone", $("login-phone").value);
+  $("btn-login").disabled = true;
   try {
-    await fb.saveProfile(state.uid, name);
-    state.me = { id: state.uid, name, available: true, lat: null, lon: null, signature: emptySignature() };
+    const pid = await playerIdForPhone(phone);
+    const last4 = phone.slice(-4);
+    const existing = await fb.fetchPlayer(pid);
+    if (state.legacy && !existing) {
+      await fb.migrateLegacy(state.uid, pid, state.uid, last4);
+      state.legacy = null;
+      return enterAccount(await fb.fetchPlayer(pid));
+    }
+    if (existing) {
+      if (existing.authUid === state.uid) return enterAccount(existing);
+      if (currentModel(existing.signature)) {
+        // Someone (probably you, on a cleared browser) owns this number: prove it with your face.
+        state.claim = existing;
+        return startCapture("verify");
+      }
+      await fb.claimPlayer(pid, state.uid);
+      return enterAccount(await fb.fetchPlayer(pid));
+    }
+    // New player: ask for a name.
+    if ($("name-row").hidden) { $("name-row").hidden = false; $("profile-name").focus(); return err(""); }
+    const name = $("profile-name").value.trim();
+    if (!name) return err("איך קוראים לך?");
+    await fb.createPlayer(pid, { name, authUid: state.uid, phoneLast4: last4 });
+    state.me = { id: pid, name, available: true, lat: null, lon: null, signature: emptySignature() };
+    state.pid = pid;
     afterLogin();
     startCapture("selfie");
-  } catch (err) {
-    fail("שמירת הפרופיל נכשלה.", err);
+  } catch (ex) {
+    console.error(ex);
+    err("משהו השתבש: " + (ex.code || ex.message || ex));
+  } finally {
+    $("btn-login").disabled = false;
   }
 });
 
@@ -189,7 +247,7 @@ function startCapture(mode, opts = {}) {
   $("capture-live").hidden = true;
   $("capture-intro").hidden = true;
   stopCamera($("capture-video"));
-  if (mode === "refresh") return beginLive();
+  if (mode === "refresh" || mode === "verify") return beginLive();
 
   const intro = INTROS[mode];
   $("intro-title").textContent = mode === "selfie" && cap.upgraded ? "שדרגנו את הזיהוי: צריך להירשם מחדש" : intro.title;
@@ -221,18 +279,20 @@ async function beginLive() {
   for (const b of CONFIG.assistBands) cap.bands[b.key] = 0;
   $("capture-intro").hidden = true;
   $("capture-live").hidden = false;
-  $("capture-title").textContent = mode === "selfie" ? "צילום עצמי" : mode === "assist" ? `צלם את ${state.me.name}` : "בדיקת פנים מהירה";
+  $("capture-title").textContent = mode === "selfie" ? "צילום עצמי" : mode === "assist" ? `צלם את ${state.me.name}`
+    : mode === "verify" ? `אימות: האם אתה ${state.claim.name}?` : "בדיקת פנים מהירה";
   $("capture-score").textContent = "";
   $("capture-msg").textContent = "מפעיל מצלמה…";
   $("btn-capture-start").hidden = true;
   $("btn-capture-skip").hidden = mode === "selfie" && !currentModel(state.me.signature);
   $("btn-capture-skip").textContent = mode === "refresh" ? "דלג" : mode === "assist" ? "אין חבר כרגע, אחר כך" : "ביטול";
+  if (mode === "verify") cap.deadline = Date.now() + 25000;
   const video = $("capture-video");
   video.classList.toggle("mirror", mode !== "assist");
   renderChips();
 
   if (mode === "assist") {
-    fb.fetchAllPlayers().then(all => { cap.others = all.filter(p => p.id !== state.uid && currentModel(p.signature)); }).catch(() => {});
+    fb.fetchAllPlayers().then(all => { cap.others = all.filter(p => p.id !== state.pid && !p.migratedTo && currentModel(p.signature)); }).catch(() => {});
   }
   try {
     await startCamera(video, mode === "assist" ? "environment" : "user");
@@ -244,7 +304,7 @@ async function beginLive() {
   }
   cap.running = true;
   cap.startedAt = Date.now();
-  cap.deadline = Date.now() + CONFIG.faceCheckTimeoutMs;
+  cap.deadline = Date.now() + (mode === "verify" ? 25000 : CONFIG.faceCheckTimeoutMs);
   $("capture-msg").textContent = "";
   captureLoop();
 }
@@ -269,7 +329,7 @@ function renderChips() {
 
 async function captureLoop() {
   while (cap.running) {
-    if (cap.mode === "refresh" && Date.now() > cap.deadline) return finishCapture(null);
+    if ((cap.mode === "refresh" || cap.mode === "verify") && Date.now() > cap.deadline) return finishCapture(null);
     try {
       const video = $("capture-video");
       const selfie = cap.mode !== "assist";
@@ -345,13 +405,15 @@ function handleCapture(faces, video) {
     if (Math.abs(face.pose.x) > 0.14 || face.quality.reason === "angle") return msg("הסתכל ישר למצלמה");
     if (issue) return msg(issue);
     if (now - cap.lastSampleAt < 250) return;
-    if (cap.mode === "refresh") {
-      const sim = simTo(state.me.signature, face.embedding);
+    if (cap.mode === "refresh" || cap.mode === "verify") {
+      const target = cap.mode === "verify" ? state.claim.signature : state.me.signature;
+      const sim = simTo(target, face.embedding);
       $("capture-score").textContent = `דמיון: ${sim.toFixed(2)} (צריך ${CONFIG.updateSim})`;
       if (sim < CONFIG.updateSim) return msg("לא בטוח שזה אתה, נסה אור טוב יותר");
       addSample(face, now);
       cap.center.push({ x: face.pose.x, y: face.pose.y, ratio });
-      if (cap.samples.length >= CONFIG.refreshSamples) {
+      if (cap.mode === "verify" && cap.samples.length >= 2) { play("done"); return finishVerify(true); }
+      if (cap.mode === "refresh" && cap.samples.length >= CONFIG.refreshSamples) {
         play("done");
         return finishCapture(withRecent(state.me.signature, cap.samples, CONFIG.maxRecentSamples));
       }
@@ -528,14 +590,37 @@ function drawCaptureOverlay(video) {
   }
 }
 
+/** Account recovery: the face matched the account of this phone number (or not). */
+async function finishVerify(ok) {
+  cap.running = false;
+  stopCamera($("capture-video"));
+  const claim = state.claim;
+  state.claim = null;
+  if (!ok) {
+    showLogin();
+    $("login-error").textContent = `הפנים לא תואמות לחשבון של ${claim.name}. נסה שוב באור טוב, או בדוק את מספר הטלפון.`;
+    return;
+  }
+  try {
+    await fb.claimPlayer(claim.id, state.uid);
+    localStorage.setItem(`facetag:lastFaceCheck:${claim.id}`, String(Date.now()));
+    await enterAccount(await fb.fetchPlayer(claim.id));
+  } catch (e) {
+    console.error(e);
+    showLogin();
+    $("login-error").textContent = "שחזור החשבון נכשל: " + (e.code || e.message);
+  }
+}
+
 async function finishCapture(sig) {
   const mode = cap.mode;
+  if (mode === "verify") return finishVerify(false);
   cap.running = false;
   stopCamera($("capture-video"));
   if (sig) {
     $("capture-msg").textContent = "שומר…";
     try {
-      await fb.saveSignature(state.uid, sig);
+      await fb.saveSignature(state.pid, sig);
       state.me.signature = sig;
     } catch (e) {
       console.error(e);
@@ -568,7 +653,7 @@ function showHome() {
 
 $("home-available").onchange = e => {
   state.me.available = e.target.checked;
-  fb.setAvailable(state.uid, state.me.available).catch(err => console.warn(err));
+  fb.setAvailable(state.pid, state.me.available).catch(err => console.warn(err));
 };
 $("btn-reenroll").onclick = () => startCapture("selfie");
 $("btn-assist").onclick = () => startCapture("assist");
@@ -579,10 +664,11 @@ $("btn-scores").onclick = () => showScores();
 $("btn-scores-back").onclick = () => showHome();
 
 $("btn-switch-user").onclick = async () => {
-  const ok = confirm("להתנתק ולרשום שחקן חדש בטלפון הזה?\n\nהשחקן הנוכחי יישאר במשחק כמטרה, אבל לא תוכל לחזור ולהתחבר אליו.");
+  const ok = confirm("להתנתק ולהיכנס עם מספר טלפון אחר?\n\nהשחקן הנוכחי יישאר במשחק כמטרה. אפשר לחזור אליו עם אותו מספר טלפון ובדיקת פנים.");
   if (!ok) return;
   try {
     if (state.hitsUnsub) state.hitsUnsub();
+    localStorage.removeItem("facetag:phone");
     await fb.logout();
   } finally {
     window.location.reload();
@@ -593,8 +679,10 @@ $("btn-switch-user").onclick = async () => {
 
 async function computeScores() {
   const [hits, players] = await Promise.all([fb.fetchAllHits(), fb.fetchAllPlayers()]);
-  const table = new Map(players.map(p => [p.id, { id: p.id, name: p.name, points: 0, kills: 0, deaths: 0 }]));
+  const moved = new Map(players.filter(p => p.migratedTo).map(p => [p.id, p.migratedTo]));
+  const table = new Map(players.filter(p => !p.migratedTo).map(p => [p.id, { id: p.id, name: p.name, points: 0, kills: 0, deaths: 0 }]));
   const row = (id, name) => {
+    id = moved.get(id) || id;
     if (!table.has(id)) table.set(id, { id, name: name || "?", points: 0, kills: 0, deaths: 0 });
     return table.get(id);
   };
@@ -613,7 +701,7 @@ async function computeScores() {
 async function refreshStats() {
   try {
     const rows = await computeScores();
-    const mine = rows.find(r => r.id === state.uid) || { points: 0, kills: 0, deaths: 0 };
+    const mine = rows.find(r => r.id === state.pid) || { points: 0, kills: 0, deaths: 0 };
     $("stat-points").textContent = mine.points;
     $("stat-kills").textContent = mine.kills;
     $("stat-deaths").textContent = mine.deaths;
@@ -632,8 +720,8 @@ async function showScores() {
     body.textContent = "";
     rows.forEach((r, i) => {
       const tr = document.createElement("tr");
-      if (r.id === state.uid) tr.className = "me";
-      for (const v of [i + 1, r.name + (r.id === state.uid ? " (אתה)" : ""), r.points, r.kills, r.deaths]) {
+      if (r.id === state.pid) tr.className = "me";
+      for (const v of [i + 1, r.name + (r.id === state.pid ? " (אתה)" : ""), r.points, r.kills, r.deaths]) {
         const td = document.createElement("td");
         td.textContent = v;
         tr.appendChild(td);
@@ -660,7 +748,7 @@ async function refreshDebugPlayers() {
       const dist = state.location && p.lat !== null ? `${Math.round(distanceMeters(state.location, { lat: p.lat, lon: p.lon }))} מ׳` : "מרחק לא ידוע";
       const prep = prepared.find(c => c.id === p.id);
       li.textContent = [
-        p.name + (p.id === state.uid ? " (אתה)" : ""),
+        p.name + (p.id === state.pid ? " (אתה)" : ""),
         dist,
         !currentModel(p.signature) ? "צריך רישום מחדש" : !hasAssisted(p.signature) ? "חסר זיהוי עם חבר" : `${allSamples(p.signature).length} תמונות`,
         prep ? `(סף ${prep.threshold.toFixed(2)})` : "",
@@ -692,6 +780,9 @@ const timing = { active: false, start: 0, zoneStart: 0, zoneEnd: 0, timer: null 
 async function startGame() {
   unlockAudio();
   const orientation = world.enableOrientation(); // must start inside the tap (iOS permission)
+  game.bank = new MonsterBank(CONFIG, state.pid);
+  game.steps = game.steps || new StepCounter(n => game.bank && game.bank.addSteps(n));
+  game.steps.start();                             // walking brings monsters sooner (also needs the tap)
   show("game");
   Object.assign(game, { points: 0, tracks: [], tracker: new PersonTracker(CONFIG), wounds: {}, protectUntil: {}, npcKills: [], labels: new Map(), ignoreZones: [], lockKey: null, note: "טוען שחקנים…" });
   clearEffects();
@@ -706,6 +797,8 @@ async function startGame() {
   const granted = await orientation;
   await new Promise(r => setTimeout(r, granted ? 600 : 0));
   world.generate(!world.oriented);
+  syncMonsters(true);
+  game.monsterTimer = setInterval(() => syncMonsters(false), 1000);
   resizeCanvas();
   $("btn-floor").hidden = false;
   if (!world.calibrated) openFloorCalib(); else closeFloorCalib(false);
@@ -714,6 +807,7 @@ async function startGame() {
   game.running = true;
   resizeCanvas();
   detectLoop();
+  startHandMode();
   requestAnimationFrame(renderLoop);
 }
 
@@ -721,6 +815,9 @@ function exitGame() {
   game.running = false;
   endTiming();
   clearInterval(game.refreshTimer);
+  clearInterval(game.monsterTimer);
+  game.hand = null;
+  if (game.steps) game.steps.stop();
   world.stop();
   closeFloorCalib(false);
   stopCamera($("game-video"));
@@ -782,9 +879,16 @@ async function refreshCandidates() {
     const valid = all.filter(p => currentModel(p.signature));
     const here = state.location;
     const nearby = valid.filter(p =>
-      p.id !== state.uid && p.available && hasAssisted(p.signature) &&
+      p.id !== state.pid && !p.migratedTo && p.available && hasAssisted(p.signature) &&
       (!here || p.lat === null || distanceMeters(here, { lat: p.lat, lon: p.lon }) <= CONFIG.nearbyRadiusMeters));
-    game.candidates = prepareCandidates(nearby, valid, CONFIG, maxCross);
+    // Never let the shooter hit himself (mirror, reflection, or an old duplicate account with his face):
+    // the shooter is added as a special "self" candidate, and accounts that look like him are dropped.
+    const meSig = state.me.signature;
+    const others = nearby.filter(p => maxCross(meSig, p.signature) < CONFIG.selfDuplicateSim);
+    const prepared = prepareCandidates([...others, { ...state.me, signature: meSig }], valid, CONFIG, maxCross);
+    for (const c of prepared) if (c.id === state.pid) c.self = true;
+    game.candidates = prepared;
+    game.otherCount = others.length;
     game.note = here ? "" : "אין מיקום, כולם נחשבים בסביבה";
   } catch (e) {
     console.error(e);
@@ -795,7 +899,7 @@ async function refreshCandidates() {
 
 function updateHud() {
   $("hud-score").textContent = `נקודות: ${game.points}`;
-  $("hud-nearby").textContent = `שחקנים בסביבה: ${game.candidates.length}` + (game.note ? ` · ${game.note}` : "");
+  $("hud-nearby").textContent = `שחקנים בסביבה: ${game.otherCount ?? 0}` + (game.note ? ` · ${game.note}` : "");
 }
 
 async function detectLoop() {
@@ -813,6 +917,7 @@ async function detectLoop() {
       const scene = await detectScene($("game-video"), { age: game.frameNo % 4 === 1 });
       if (!game.running) break;
       const now = Date.now();
+      dropOwnArm(scene);
       const tracks = game.tracker.update(buildEntities(scene, CONFIG), game.candidates, now);
       for (const t of tracks) if (t.visible) t.q = q;
       game.tracks = tracks;
@@ -820,7 +925,7 @@ async function detectLoop() {
         play("scanPlayer");
         showBanner(`זוהה! ה-NPC הוא ${t.name}, שחקן משתתף. חיסול שלו שווה ${CONFIG.points.playerKill} נקודות`);
       }
-      const fresh = tracks.filter(t => t.newTag);
+      const fresh = tracks.filter(t => t.newTag && !t.self);
       if (fresh.length && now - game.lastTagSound > 900) {
         game.lastTagSound = now;
         play(fresh.some(t => t.kind === "player") ? "scanPlayer" : "scanNpc");
@@ -928,12 +1033,12 @@ $("game-canvas").addEventListener("click", e => {
   showFeedback("סומן כמסך: לא ייספר", "protected");
 });
 
-/** What is under the crosshair right now: {type: "player"|"npc"|"monster", ...} or null. */
-function targetUnderCrosshair() {
+/** What is under the crosshair (or the aim point) right now: {type: "player"|"npc"|"monster", ...} or null. */
+function targetUnderCrosshair(point) {
   const g = geometry();
-  const c = { x: g.dw / 2, y: g.dh / 2 };
+  const c = point || { x: g.dw / 2, y: g.dh / 2 };
   const t = (game.rotating ? [] : game.tracks)
-    .filter(t => t.visible && t.view && !t.ignored && (t.kind === "player" || t.kind === "npc") && containsPoint(t.view.body, c))
+    .filter(t => t.visible && t.view && !t.ignored && !t.self && (t.kind === "player" || t.kind === "npc") && containsPoint(t.view.body, c))
     .sort((a, b) => Math.hypot(a.view.label.x - c.x, a.view.label.y - c.y) - Math.hypot(b.view.label.x - c.x, b.view.label.y - c.y))[0];
   if (t) {
     const h = t.view.head;
@@ -959,7 +1064,9 @@ function renderLoop() {
 
   if (timing.active) $("timing-marker").style.left = `${markerPos(now) * 100}%`;
 
-  const target = targetUnderCrosshair();
+  const handAim = handActive();
+  $("screen-game").classList.toggle("hand-aim", handAim);
+  const target = handAim ? drawLaser(ctx, g, now) : targetUnderCrosshair();
   const key = target ? (target.track ? `${target.type}:${target.track.id}` : `m:${target.monster.id}`) : null;
   if (key && key !== game.lockKey) play("lock");
   game.lockKey = key;
@@ -976,6 +1083,15 @@ function drawTags(ctx) {
   ctx.direction = "rtl";
   for (const t of game.tracks) {
     if (!t.view || t.ignored || (t.kind !== "player" && t.kind !== "npc")) continue;
+    if (t.self) {
+      const { x, y } = t.view.label;
+      ctx.font = "bold 14px -apple-system, sans-serif";
+      const w = ctx.measureText("זה אתה").width + 18;
+      ctx.fillStyle = "rgba(120,120,140,0.85)";
+      ctx.beginPath(); ctx.roundRect(x - w / 2, Math.max(y - 14, 120) - 24, w, 24, 12); ctx.fill();
+      ctx.fillStyle = "white"; ctx.fillText("זה אתה", x, Math.max(y - 14, 120) - 7);
+      continue;
+    }
     const isPlayer = t.kind === "player";
     const shielded = isPlayer && (game.protectUntil[t.playerId] || 0) > now;
     const dead = !isPlayer && npcAlreadyKilled(t, now);
@@ -1070,8 +1186,8 @@ function addPoints(n, x, y) {
   floatText(x, y, `+${n}`);
 }
 
-function resolveShot() {
-  const target = targetUnderCrosshair();
+function resolveShot(given) {
+  const target = given === undefined ? targetUnderCrosshair() : given;
   const now = Date.now();
   if (!target) { play("miss"); showFeedback("החטאה", "miss"); return; }
 
@@ -1123,6 +1239,8 @@ function resolveShot() {
   // monster
   const res = world.damage(target.monster, performance.now());
   if (res.killed) {
+    game.bank.consume();
+    syncMonsters(false);
     play("monsterDie", res.pan);
     setTimeout(() => play("coin"), 300);
     splatter(target.x, target.y, { color: "#5bd32a", size: 1.2, count: 34 });
@@ -1135,6 +1253,184 @@ function resolveShot() {
     splatter(target.x, target.y, { color: "#5bd32a", size: 0.6, count: 14 });
     showFeedback("פגעת! עוד פגיעה", "hit");
   }
+}
+
+// --- finger gun ---------------------------------------------------------------------
+
+const AIM_MODE_KEY = "facetag:aimMode";
+const handWanted = () => localStorage.getItem(AIM_MODE_KEY) !== "crosshair";
+/** True while a finger-gun is seen (or was a moment ago): laser instead of crosshair. */
+const handActive = () => handWanted() && game.hand && game.hand.seen && game.handLastGun && performance.now() - game.handLastGun < CONFIG.handLostMs;
+
+function renderAimMode() {
+  $("btn-aim-mode").textContent = handWanted() ? "🔫 יד" : "⊕ כוונת";
+}
+$("btn-aim-mode").onclick = () => {
+  localStorage.setItem(AIM_MODE_KEY, handWanted() ? "crosshair" : "hand");
+  renderAimMode();
+  if (handWanted()) startHandMode();
+};
+
+async function startHandMode() {
+  renderAimMode();
+  if (!handWanted() || game.handLoop) return;
+  game.gun = new FingerGun(CONFIG);
+  game.handLoop = true;
+  try {
+    game.note = "טוען זיהוי יד…"; updateHud();
+    await loadHands(CONFIG);
+    game.note = ""; updateHud();
+    showFeedback("עשה צורת אקדח עם היד מול המצלמה. ירייה = קיפול האגודל", "info");
+  } catch (e) {
+    console.warn("hands", e);
+    game.note = ""; updateHud();
+    showFeedback("זיהוי היד לא נטען, משחקים עם כוונת", "miss");
+    game.handLoop = false;
+    return;
+  }
+  const video = $("game-video");
+  while (game.running && handWanted()) {
+    const t0 = performance.now();
+    try {
+      const k = await detectHand(video);
+      if (!game.running) break;
+      const r = game.gun.update(k, performance.now());
+      game.hand = r;
+      if (r.gun) game.handLastGun = performance.now();
+      if (r.fired) fireHand(r.fireAim);
+    } catch (e) {
+      console.warn(e);
+    }
+    const wait = 1000 / CONFIG.handFps - (performance.now() - t0);
+    await new Promise(res => setTimeout(res, Math.max(10, wait)));
+  }
+  game.hand = null;
+  game.handLoop = false;
+}
+
+/** Hand box in video pixels (for ignoring your own arm as a "person"). */
+function handBoxPx() {
+  const k = game.hand && game.hand.k;
+  const v = $("game-video");
+  if (!k || !v.videoWidth) return null;
+  const xs = k.map(p => p.x * v.videoWidth), ys = k.map(p => p.y * v.videoHeight);
+  const x = Math.min(...xs), y = Math.min(...ys);
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+}
+
+function dropOwnArm(scene) {
+  const hb = handBoxPx();
+  if (!hb) return;
+  const c = { x: hb.x + hb.w / 2, y: hb.y + hb.h / 2 };
+  scene.persons = scene.persons.filter(p => {
+    if (!containsPoint(p.box, c)) return true;
+    // a real person behind the hand still has a face inside the box
+    return scene.faces.some(f => containsPoint(p.box, { x: f.box.x + f.box.w / 2, y: f.box.y + f.box.h / 2 }));
+  });
+}
+
+/** Beam in screen pixels from an aim (video 0..1 coords), including recoil. */
+function beamFrom(aim, g, now) {
+  const v = $("game-video");
+  const sx = g.ox + aim.x * v.videoWidth * g.scale, sy = g.oy + aim.y * v.videoHeight * g.scale;
+  let dx = aim.dx * v.videoWidth, dy = aim.dy * v.videoHeight;
+  const len = Math.hypot(dx, dy) || 1;
+  dx /= len; dy /= len;
+  const kick = game.recoilAt ? Math.max(0, 1 - (now - game.recoilAt) / CONFIG.recoilMs) : 0;
+  if (kick > 0) {
+    const a = -(dx >= 0 ? 1 : -1) * CONFIG.recoilDeg * Math.PI / 180 * kick * kick; // muzzle climbs
+    [dx, dy] = [dx * Math.cos(a) - dy * Math.sin(a), dx * Math.sin(a) + dy * Math.cos(a)];
+  }
+  return { sx, sy, dx, dy, kick };
+}
+
+/** Walks along the beam and returns the first target and where it was hit. */
+function traceBeam(b, g) {
+  const max = Math.hypot(g.dw, g.dh);
+  for (let t = 24; t < max; t += 10) {
+    const p = { x: b.sx + b.dx * t, y: b.sy + b.dy * t };
+    if (p.x < 0 || p.y < 0 || p.x > g.dw || p.y > g.dh) return { target: null, end: p };
+    const target = targetUnderCrosshair(p);
+    if (target) return { target, end: p };
+  }
+  return { target: null, end: { x: b.sx + b.dx * max, y: b.sy + b.dy * max } };
+}
+
+/** Can this target be scored right now? (green laser) */
+function shootable(target) {
+  if (!target) return false;
+  const now = Date.now();
+  if (target.type === "player") {
+    const id = target.track.playerId;
+    const w = game.wounds[id];
+    return !((game.protectUntil[id] || 0) > now) && !(w && now - w.lastHit < CONFIG.sameTargetCooldownMs);
+  }
+  if (target.type === "npc") return !npcAlreadyKilled(target.track, now);
+  return true;
+}
+
+function drawLaser(ctx, g, now) {
+  const r = game.hand;
+  if (!r || !r.gun || !r.aim) return null;
+  const b = beamFrom(r.aim, g, now);
+  const { target, end } = traceBeam(b, g);
+  const good = shootable(target);
+  const color = good ? "57,255,122" : "255,59,79";
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.strokeStyle = `rgba(${color},0.25)`; ctx.lineWidth = 12;
+  ctx.beginPath(); ctx.moveTo(b.sx, b.sy); ctx.lineTo(end.x, end.y); ctx.stroke();
+  ctx.strokeStyle = `rgba(${color},0.95)`; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(b.sx, b.sy); ctx.lineTo(end.x, end.y); ctx.stroke();
+  ctx.fillStyle = `rgb(${color})`;
+  ctx.beginPath(); ctx.arc(end.x, end.y, target ? 9 : 5, 0, Math.PI * 2); ctx.fill();
+  if (b.kick > 0.4) { // muzzle flash
+    ctx.fillStyle = `rgba(255,220,120,${b.kick})`;
+    ctx.beginPath(); ctx.arc(b.sx, b.sy, 22 * b.kick, 0, Math.PI * 2); ctx.fill();
+  }
+  // thumb "hammer" state: small ring at the knuckle
+  ctx.strokeStyle = r.armed ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.3)";
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(b.sx, b.sy, 7, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+  return good ? target : null;
+}
+
+function fireHand(aim) {
+  unlockAudio();
+  if (!game.running || timing.active) return;
+  const g = geometry();
+  const now = performance.now();
+  const { target } = traceBeam(beamFrom(aim, g, now - CONFIG.recoilMs), g); // aim without the kick
+  game.recoilAt = now;
+  game.lastAttempt = now;
+  play("shot");
+  if (navigator.vibrate) navigator.vibrate(25);
+  const el = $("screen-game");
+  el.classList.remove("recoil"); void el.offsetWidth; el.classList.add("recoil");
+  resolveShot(target);
+}
+
+/** Keeps the monsters in the world equal to the player's bank, and shows when the next one comes. */
+function syncMonsters(first) {
+  const bank = game.bank;
+  if (!bank) return;
+  const added = bank.accrue();
+  let alive = world.aliveCount();
+  let spawned = 0;
+  while (alive < bank.available) {
+    world.spawnMonster(first && alive === 0);
+    alive++; spawned++;
+  }
+  if (spawned && !first) { play("teleport"); showFeedback("מפלצת חדשה הגיעה! חפש אותה", "info"); }
+  const ms = bank.msToNext();
+  const el = $("hud-monsters");
+  if (ms == null) el.textContent = `מפלצות: ${alive} (מלא)`;
+  else {
+    const sec = Math.ceil(ms / 1000);
+    el.textContent = `מפלצות: ${alive} · הבאה בעוד ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+  }
+  void added;
 }
 
 function showFeedback(text, kind) {

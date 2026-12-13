@@ -2,23 +2,36 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Any signed-in player can read players (needed to match faces of nearby players).
-    // Only you can write your own document.
-    match /players/{uid} {
+    function ownsPlayer(pid) {
+      return get(/databases/$(database)/documents/players/$(pid)).data.authUid == request.auth.uid;
+    }
+
+    // Accounts: players/{pid}, pid comes from the phone number.
+    match /players/{pid} {
       allow read: if request.auth != null;
-      allow write: if request.auth != null && request.auth.uid == uid;
+      // New account (or migrating an old one) must be owned by the creator.
+      allow create: if request.auth != null && request.resource.data.authUid == request.auth.uid;
+      allow update: if request.auth != null && (
+        // the owner may change their account (but not give it away)
+        (resource.data.authUid == request.auth.uid && request.resource.data.authUid == request.auth.uid)
+        // account recovery on a new device (the app checks the face first): only authUid may change
+        || (request.resource.data.authUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['authUid', 'reclaimedAt']))
+        // old accounts were keyed by the sign-in id
+        || pid == request.auth.uid
+      );
     }
 
     match /hits/{hitId} {
-      // You can only record hits as yourself.
+      // You can only record hits as yourself (the shooter account must be yours).
       allow create: if request.auth != null
-                    && request.resource.data.shooterId == request.auth.uid
+                    && ownsPlayer(request.resource.data.shooterId)
                     && request.resource.data.seen == false;
       // Any signed-in player can read hits (needed for the scoreboard).
       allow read: if request.auth != null;
       // The target may only flip "seen".
       allow update: if request.auth != null
-                    && resource.data.targetId == request.auth.uid
+                    && ownsPlayer(resource.data.targetId)
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seen']);
     }
   }
