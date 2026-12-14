@@ -215,3 +215,12 @@ input[type="tel"] { width: 100%; padding: 14px 16px; border-radius: 12px; border
 .shield-layer.on { opacity: 1; animation: shieldPulse 1.2s ease-in-out infinite; }
 @keyframes shieldPulse { 50% { box-shadow: inset 0 0 90px 22px rgba(120,190,255,.7); } }
 .banner.level { background: linear-gradient(135deg, rgba(70,110,255,.96), rgba(160,90,255,.96)); }
+
+/* dark mode (WP4): between the video and the virtual world; color-burn keeps real lights bright */
+.darkness { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: color-burn;
+  --tx: 50%; --ty: 50%; --r: 280px; --soft: .5; --a0: .2; --a1: .7; --burn: 140,153,191;
+  background: radial-gradient(circle at var(--tx) var(--ty),
+    rgba(var(--burn), var(--a0)) 0,
+    rgba(var(--burn), var(--a0)) calc(var(--r) * (1 - var(--soft))),
+    rgba(var(--burn), var(--a1)) var(--r)); }
+#screen-game.dead .darkness { display: none; }

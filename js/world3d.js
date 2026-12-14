@@ -558,6 +558,15 @@ export class World3D {
     catcher.rotation.x = -Math.PI / 2;
     catcher.receiveShadow = true;
     scene.add(catcher);
+    this.catcher = catcher;
+    // dark mode: a flashlight that moves with the camera (off until setDark(true))
+    const d = this.cfg.dark;
+    this.torch = new THREE.SpotLight(0xfff4e0, 0, d.spot.distance, 0.5, d.spot.penumbra, 1.2);
+    this.torchTarget = new THREE.Object3D();
+    scene.add(this.torch, this.torchTarget);
+    this.torch.target = this.torchTarget;
+    this.dark = false;
+    this.brightness = null;   // camera picture brightness 0..1, measured once a second
     this.orbs = [];
     this.attacks = false;
 
@@ -570,6 +579,28 @@ export class World3D {
     this._q = new THREE.Quaternion();
     this._lightCanvas = Object.assign(document.createElement("canvas"), { width: 16, height: 16 });
     this._lastLight = 0;
+    this.setDark(this.dark);
+  }
+
+  /** Dark mode on/off: dimmer world, a flashlight spot, lighter contact shadows. */
+  setDark(on) {
+    this.dark = !!on;
+    if (!this._ready) return;
+    const d = this.cfg.dark;
+    this.torch.intensity = this.dark ? d.spot.intensity : 0;
+    this.catcher.material.opacity = 0.32 * (this.dark ? d.shadowOpacity : 1);
+    this._lastLight = 0; // re-apply the light levels now
+  }
+
+  /** The flashlight cone follows the screen point (x, y) (the aim marker, or the centre). */
+  aimTorch(x, y, radiusFrac) {
+    if (!this.dark || !this._ready) return;
+    this.torch.position.copy(this.camera.position);
+    const dir = this.rayDir ? this.rayDir(x, y) : null;
+    const v = dir || new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    this.torchTarget.position.copy(this.camera.position).addScaledVector(v, 3);
+    // cone as wide as the flashlight circle on screen
+    this.torch.angle = Math.atan(radiusFrac * 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
   }
 
   stop() {
@@ -881,12 +912,15 @@ export class World3D {
     const n = d.length / 4;
     r /= n * 255; gg /= n * 255; b /= n * 255;
     const lum = 0.299 * r + 0.587 * gg + 0.114 * b;
+    this.brightness = lum;
     const tint = new THREE.Color(r, gg, b).lerp(new THREE.Color(1, 1, 1), 0.65);
+    const k = this.dark ? this.cfg.dark.worldLight : 1; // the virtual world lives in the same darkness
     this.hemi.color.copy(tint);
-    this.hemi.intensity = 0.35 + lum * 1.0;
-    this.sun.intensity = 0.6 + lum * 1.8;
+    this.hemi.intensity = (0.35 + lum * 1.0) * k;
+    this.sun.intensity = (0.6 + lum * 1.8) * k;
+    this.scene.environmentIntensity = k;
     this.renderer.toneMappingExposure = 0.8 + lum * 0.6;
-    this.gun.setLight(tint, lum);
+    this.gun.setLight(tint, lum * (this.dark ? this.cfg.dark.gunLight : 1));
   }
 
   /** `avoid`: screen rects of people; props behind them fade out. */

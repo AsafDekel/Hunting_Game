@@ -17,7 +17,7 @@ export const firebaseConfig = {
 //    different photos scored 0.51–0.89, different people at most 0.16.
 // =====================================================================
 // Shown on the home screen. Bump on every release players can notice (see CLAUDE.md).
-export const VERSION = 15;
+export const VERSION = 16;
 
 export const CONFIG = {
   // --- recognition ---
@@ -81,7 +81,7 @@ export const CONFIG = {
   ignoreZoneDeg: 7,           // spots the player marked as a screen/picture are ignored in this radius
 
   attemptCooldownMs: 500,  // minimum time between two shots
-  // --- shooting: press to charge, slide to aim, lift to fire (docs/03-game-design.md §2)
+  // shooting (press to charge, slide to aim, lift to fire): see "shot" below
   // --- levels, health, mana, spells (docs/03-game-design.md §5–6)
   hp: { base: 4, everyLevels: 2, max: 10 },        // max health = base + 1 every 2 levels, up to max
   xp: {
@@ -96,6 +96,22 @@ export const CONFIG = {
     invulnerable: { level: 2, cost: 10, durationMs: 6000, cooldownMs: 45000 }
   },
   playersDebounceMs: 500,                          // the live player list is rebuilt at most this often
+  // --- dark mode (docs/03-game-design.md §7): display only, the models always read the clean camera frames
+  dark: {
+    level: 0.75,             // strength of the dark layer (0 = off). Mid-grey becomes about 1/3 as bright, lamps stay bright
+    burnColor: [140, 153, 191], // colour-burn colour (r, g, b): lower = darker; blue is burned less = a cold night tint
+    adaptRef: 0.35, adaptMin: 0.4, // a room darker than adaptRef (camera brightness 0..1) gets less, down to adaptMin × level
+    torchRadius: 0.34,       // flashlight radius, fraction of the screen height
+    torchSoft: 0.5,          // the outer half of the radius fades out
+    torchCenter: 0.3,        // darkness inside the flashlight, as a fraction of the darkness outside
+    torchFollow: 0.35,       // while aiming, the flashlight moves this part of the way toward the marker
+    ease: 0.2,               // flashlight movement smoothing per frame
+    flicker: true, flickerEveryMs: [8000, 20000], flickerDipMs: 120, flickerAdd: 0.12, // two short dips now and then
+    worldLight: 0.55,        // virtual world lights × this (monsters live in the same darkness)
+    gunLight: 0.7,           // the pistol's light × this
+    spot: { intensity: 2.5, distance: 9, penumbra: 0.6 }, // the flashlight also lights virtual things
+    shadowOpacity: 0.5       // contact shadows × this (black blobs in the dark otherwise)
+  },
   shot: {
     chargeMs: 900,          // holding still this long = full power
     lockPx: 14,             // the finger moved this far: power is locked, aiming starts

@@ -83,6 +83,11 @@
         <span class="switch"></span>
         <span>אני זמין כמטרה</span>
       </label>
+      <label class="toggle">
+        <input type="checkbox" id="home-dark">
+        <span class="switch"></span>
+        <span>מצב חושך</span>
+      </label>
     </div>
 
     <div class="card level-card">
@@ -150,6 +155,7 @@
 
   <section id="screen-game" class="screen game" hidden dir="ltr">
     <video id="game-video" playsinline muted autoplay></video>
+    <div id="darkness" class="darkness" hidden></div>
     <canvas id="world-canvas"></canvas>
     <canvas id="gun-canvas"></canvas>
     <canvas id="game-canvas"></canvas>
@@ -179,7 +185,7 @@
     <div id="game-feedback" class="feedback" hidden></div>
     <div id="game-banner" class="banner" hidden dir="rtl"></div>
     <button id="btn-floor" class="icon floor-btn" aria-label="כיול רצפה">⌖</button>
-    <button id="btn-spell" class="spell-btn locked" type="button" aria-label="בלתי פגיע">
+    <button id="btn-spell" class="spell-btn locked" type="button" aria-label="בלתי פגיע" dir="rtl">
       <span class="spell-ring"></span><span class="spell-icon">🛡️</span><span id="spell-text" class="spell-text">רמה 2</span>
     </button>
     <div id="floor-calib" class="floor-calib" hidden dir="rtl">

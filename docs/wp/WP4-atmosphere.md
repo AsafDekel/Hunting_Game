@@ -103,3 +103,21 @@ Replace the flat darkness, where a scan exists, by darkness computed per point o
 ## Out of scope
 
 Shadows of real objects from virtual lamps. Changing the camera exposure. Night-vision or thermal looks (good later ideas: cheap to add as variants of this layer).
+
+## As built (version 16, tier 1)
+
+- **Changed from §1.1 after the owner's feedback:** the layer uses `mix-blend-mode: color-burn` with colour
+  `dark.burnColor` instead of a plain dark gradient, so real light stays bright (see `03-game-design.md` §7).
+  The flashlight is the same layer with lower strength (`torchCenter`) inside the circle.
+- `js/render/atmosphere.js`: `effectiveLevel`, `burnPreview` (the per-channel curve, for tests), `flickerAt`, class
+  `Atmosphere` (`setEnabled`, `update(now, {w, h, brightness, aim})`, writes CSS variables only on change).
+- `#darkness` sits right after `#game-video`; hidden while dead (the grey "dead" filter shows instead).
+- `World3D.setDark(on)`: world lights and environment × `worldLight`, the pistol × `gunLight`, contact-shadow
+  catcher × `shadowOpacity`, a `SpotLight` from the camera; `aimTorch(x, y, radius)` points it at the flashlight centre each frame.
+  `world.brightness` is the camera brightness (0..1), measured once a second.
+- Home toggle "מצב חושך" (`facetag:dark`, on unless "0").
+- Tests: `tools/test/unit/atmosphere.test.mjs` (4); `tools/test/e2e/dark.py` (synthetic grey room with a white "lamp"
+  stripe: mid-grey outside the flashlight 50% darker, lamp unchanged, flashlight area 21% darker, the frame the models
+  read identical with dark on and off). Saturated test-pattern colours are barely changed by colour-burn: expected.
+- Not measured: detections per second on/off on a phone (the models read the same frames, so no change is expected);
+  the 3D spot light's look on a real phone. Owner check: is the level right in his rooms? Tune `dark.level` / `burnColor`.

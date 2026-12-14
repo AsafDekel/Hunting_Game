@@ -19,6 +19,7 @@ import { SceneModel } from "./scene/scene-model.js";
 import { maskBoxNow } from "./scene/view.js";
 import { DepthScanner } from "./scene/depth-client.js";
 import { splatter, floatText, drawEffects, clearEffects } from "./effects.js";
+import { Atmosphere } from "./render/atmosphere.js";
 
 const $ = id => document.getElementById(id);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -651,6 +652,7 @@ function showHome() {
   const sig = state.me.signature;
   $("home-hello").textContent = `שלום, ${state.me.name}`;
   $("home-available").checked = state.me.available !== false;
+  $("home-dark").checked = darkWanted();
   $("assist-banner").hidden = hasAssisted(sig);
   $("btn-play").disabled = !readyToPlay(sig);
   $("btn-play").textContent = readyToPlay(sig) ? "התחל לשחק" : "כדי לשחק צריך להשלים זיהוי עם חבר";
@@ -664,6 +666,7 @@ function showHome() {
   refreshDebugPlayers();
 }
 
+$("home-dark").onchange = e => localStorage.setItem(DARK_KEY, e.target.checked ? "1" : "0");
 $("home-available").onchange = e => {
   state.me.available = e.target.checked;
   fb.setAvailable(state.pid, state.me.available).catch(err => console.warn(err));
@@ -763,6 +766,9 @@ async function refreshDebugPlayers() {
 // ---------------------------------------------------------------- game
 
 const world = new World3D(CONFIG, $("world-canvas"));
+const atmosphere = new Atmosphere($("darkness"), CONFIG);
+const DARK_KEY = "facetag:dark";
+const darkWanted = () => localStorage.getItem(DARK_KEY) !== "0"; // on unless the player switched it off
 const sceneModel = new SceneModel(CONFIG);
 world.sceneModel = sceneModel;
 const depth = new DepthScanner(CONFIG);
@@ -802,6 +808,8 @@ async function startGame() {
   const granted = await orientation;
   await new Promise(r => setTimeout(r, granted ? 600 : 0));
   world.generate(!world.oriented);
+  atmosphere.setEnabled(darkWanted());
+  world.setDark(darkWanted());
   sceneModel.invalidate(performance.now()); // a new game: nothing known about this room yet
   game.monsterTimer = setInterval(() => { syncMonsters(false); tickLife(); placeProps(); renderProgress(); }, 1000);
   depth.start();                                   // in the background; the game works without it
@@ -847,6 +855,7 @@ function exitGame() {
   world.attacks = false;
   if (game.steps) game.steps.stop();
   world.showGun(false);
+  atmosphere.setEnabled(false);
   world.stop();
   closeFloorCalib(false);
   stopCamera($("game-video"));
@@ -1124,6 +1133,9 @@ function renderLoop() {
     world.gun.setAim(sv && sv.state === "aiming" ? (sv.aim.x - g.dw / 2) / (g.dw / 2) : 0, sv && sv.state === "aiming" ? (sv.aim.y - g.dh / 2) / (g.dh / 2) : 0);
   }
   drawShotUI(ctx, g, sv, target, good);
+  const torchAt = sv && sv.state === "aiming" ? sv.aim : null;
+  atmosphere.update(now, { w: g.dw, h: g.dh, brightness: world.brightness, aim: torchAt });
+  if (atmosphere.on) world.aimTorch(atmosphere.tx, atmosphere.ty, CONFIG.dark.torchRadius);
   game.bullets?.draw(ctx, now);
   debug.drawShapes(ctx);
   const key = target ? (target.track ? `${target.type}:${target.track.id}` : target.monster ? `m:${target.monster.id}` : `o:${target.orb?.id}`) : null;

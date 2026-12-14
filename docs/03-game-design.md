@@ -161,10 +161,17 @@ can cast four times in a row limited only by the 45 s cooldown. That is the whol
 
 | Rule | Key (new) | Value |
 |---|---|---|
-| Darkness over the camera image | `dark.level` | 0.62 (0 = off, 1 = black) |
-| Flashlight radius (fraction of screen height) and softness | `dark.torchRadius`, `dark.torchSoft` | 0.34, 0.5 |
+| Darkness over the camera image | `dark.level`, `dark.burnColor` | 0.75 with colour-burn colour (140, 153, 191): mid-grey ≈ ⅓ as bright, white unchanged |
+| Already-dark room gets less | `dark.adaptRef`, `dark.adaptMin` | full below 0.35 camera brightness is scaled down, never under 0.4 × |
+| Flashlight radius (fraction of screen height), softness, darkness inside | `dark.torchRadius`, `dark.torchSoft`, `dark.torchCenter` | 0.34, 0.5, 0.3 |
 | Flashlight follows the aim marker by | `dark.torchFollow` | 0.35 |
 | Player can switch darkness off | home screen toggle, stored locally | default on |
 | Virtual lamps (tier 2 only) | `dark.lamps` | 1 per ~4 m of scanned room, max 3 |
 
 Perception always uses the unmodified camera frames. Darkness is display only.
+
+**Why colour-burn and not a plain dark layer (owner, 14 Dec):** in his dark-kitchen screenshot what he liked was
+the real light: stripes of light that look real and stay put when the phone moves. A plain dark layer dims them
+with everything else. Colour-burn (`mix-blend-mode`) darkens dark and middle tones strongly and leaves bright ones
+almost untouched, so real lamps and light stripes stay bright and in place. It is still a layer above the video
+(no filter on the video, no repainted camera pixels).
