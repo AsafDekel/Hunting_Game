@@ -194,7 +194,7 @@ input[type="tel"] { width: 100%; padding: 14px 16px; border-radius: 12px; border
 .feedback.info { background: rgba(120,70,220,.9); }
 /* finger-gun mode: laser replaces crosshair and fire button */
 #screen-game.hand-aim #crosshair, #screen-game.hand-aim #btn-fire { display: none; }
-#screen-game.recoil #game-canvas, #screen-game.recoil #world-canvas { animation: recoil .22s ease-out; }
+#screen-game.recoil #game-canvas, #screen-game.recoil #world-canvas, #screen-game.recoil #occlude-canvas, #screen-game.recoil #gun-canvas { animation: recoil .22s ease-out; }
 @keyframes recoil { 0% { transform: translate(0,0); } 25% { transform: translate(3px,-6px); } 60% { transform: translate(-2px,2px); } 100% { transform: translate(0,0); } }
 .chip { margin-top: 6px; padding: 4px 12px; border-radius: 14px; border: 1px solid rgba(255,255,255,.35); background: rgba(0,0,0,.35); color: white; font-size: 13px; pointer-events: auto; }
 /* Doom-style pistol: small aiming dot instead of the crosshair, tap anywhere to shoot */
@@ -218,4 +218,6 @@ input[type="tel"] { width: 100%; padding: 14px 16px; border-radius: 12px; border
 .death-title { font-size: 42px; font-weight: 800; color: #ff4d5e; text-shadow: 0 2px 12px rgba(0,0,0,.6); }
 .death-count { font-size: 64px; font-weight: 800; }
 .death-overlay p { max-width: 320px; margin: 0; }
-#screen-game.dead #game-video, #screen-game.dead #world-canvas { filter: grayscale(.85) brightness(.7); }
+#screen-game.dead #game-video, #screen-game.dead #world-canvas, #screen-game.dead #occlude-canvas { filter: grayscale(.85) brightness(.7); }
+#occlude-canvas { pointer-events: none; }
+#gun-canvas { pointer-events: none; }

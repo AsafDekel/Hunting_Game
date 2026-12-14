@@ -72,7 +72,7 @@ export async function loadModels(onProgress) {
   human = new Human(humanConfig);
   await human.load();
   onProgress?.("מודל איתור אנשים (YOLO)");
-  yolo = await startWorker("./yolo-worker.js", "../models/yolov8n.onnx", yoloPending);
+  yolo = await startWorker("./yolo-worker.js", "../models/yolov8n-seg.onnx", yoloPending);
   onProgress?.("מודל זיהוי פנים (ArcFace)");
   arc = await startWorker("./arc-worker.js", "../models/w600k_mbf.onnx", pending);
 }
@@ -188,9 +188,12 @@ async function detectObjects(source) {
   const id = nextId++;
   const res = await new Promise((resolve, reject) => {
     yoloPending.set(id, { resolve, reject });
-    yolo.postMessage({ type: "run", id, rgba, minScore: Math.min(CONFIG.personMinScore, CONFIG.screenMinScore) }, [rgba.buffer]);
+    yolo.postMessage({ type: "run", id, rgba, minScore: Math.min(CONFIG.personMinScore, CONFIG.screenMinScore), maskMinScore: CONFIG.furnitureMinScore }, [rgba.buffer]);
   });
-  return res.detections.map(d => ({ label: d.label, score: d.score, box: { x: d.x / r, y: d.y / r, w: d.w / r, h: d.h / r } }));
+  return res.detections.map(d => ({
+    label: d.label, score: d.score, box: { x: d.x / r, y: d.y / r, w: d.w / r, h: d.h / r },
+    mask: d.mask ? { box: { x: d.mask.x / r, y: d.mask.y / r, w: d.mask.w / r, h: d.mask.h / r }, gw: d.mask.gw, gh: d.mask.gh, data: d.mask.data } : null
+  }));
 }
 
 // ---------------------------------------------------------------- detection
@@ -260,12 +263,13 @@ export async function detectScene(source, { maxEmbed = CONFIG.maxEmbedPerFrame, 
     n++;
   }
   for (const f of faces) delete f.raw;
-  const objs = (await objectsP).map(o => ({ ...o, box: { x: o.box.x / scale, y: o.box.y / scale, w: o.box.w / scale, h: o.box.h / scale } }));
+  const sc = b => ({ x: b.x / scale, y: b.y / scale, w: b.w / scale, h: b.h / scale });
+  const objs = (await objectsP).map(o => ({ ...o, box: sc(o.box), mask: o.mask ? { ...o.mask, box: sc(o.mask.box) } : null }));
   return {
     faces,
-    persons: objs.filter(o => o.label === "person" && o.score >= CONFIG.personMinScore).map(o => ({ box: o.box, score: o.score })),
+    persons: objs.filter(o => o.label === "person" && o.score >= CONFIG.personMinScore).map(o => ({ box: o.box, score: o.score, mask: o.mask })),
     screens: objs.filter(o => SCREEN_LABELS.has(o.label) && o.score >= CONFIG.screenMinScore).map(o => ({ box: o.box, label: o.label, score: o.score })),
-    furniture: objs.filter(o => FURNITURE_LABELS.has(o.label) && o.score >= CONFIG.furnitureMinScore).map(o => ({ box: o.box, label: o.label, score: o.score }))
+    furniture: objs.filter(o => FURNITURE_LABELS.has(o.label) && o.score >= CONFIG.furnitureMinScore).map(o => ({ box: o.box, label: o.label, score: o.score, mask: o.mask }))
   };
 }
 

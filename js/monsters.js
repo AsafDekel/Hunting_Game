@@ -1,6 +1,6 @@
 // Monster "bank": how many monsters this player has in the world.
-// One at the first game, then one more every few minutes (also while not playing), up to a cap.
-// Walking makes the next one come sooner. Killing one removes it until the next grant.
+// One at a time (monsterMax). After it dies, the next one comes monsterGrantMs later
+// (also while the app is closed). Walking makes it come sooner.
 
 export class MonsterBank {
   constructor(cfg, playerId) {
@@ -9,8 +9,8 @@ export class MonsterBank {
     const now = Date.now();
     let d = null;
     try { d = JSON.parse(localStorage.getItem(this.key) || "null"); } catch {}
-    this.available = d ? d.available : 1;
-    this.nextAt = d ? d.nextAt : now + cfg.monsterGrantMs;
+    this.available = Math.min(cfg.monsterMax, d ? d.available : 1);
+    this.nextAt = d ? Math.min(d.nextAt, now + cfg.monsterGrantMs) : now + cfg.monsterGrantMs;
     this.accrue(now);
   }
 
@@ -43,7 +43,9 @@ export class MonsterBank {
   }
 
   consume() {
+    const wasFull = this.available >= this.cfg.monsterMax;
     this.available = Math.max(0, this.available - 1);
+    if (wasFull) this.nextAt = Date.now() + this.cfg.monsterGrantMs; // the wait starts when it dies
     this.save();
   }
 

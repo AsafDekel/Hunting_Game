@@ -53,10 +53,18 @@ function glowTexture() {
 }
 
 export class ViewGun {
-  constructor(environment) {
+  /** Draws on its own canvas, above everything in the world (also above real furniture hiding monsters). */
+  constructor(canvas) {
     this.visible = false;
+    this.canvas = canvas;
+    const r = this.renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+    r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    r.outputColorSpace = THREE.SRGBColorSpace;
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMappingExposure = 1.05;
+    r.setClearColor(0x000000, 0);
     this.scene = new THREE.Scene();
-    this.scene.environment = environment;
+    this.scene.environment = new THREE.PMREMGenerator(r).fromScene(new THREE.RoomEnvironment(), 0.04).texture;
     this.camera = new THREE.PerspectiveCamera(55, 1, 0.01, 5);
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x404048, 0.9);
     const key = new THREE.DirectionalLight(0xffffff, 1.6);
@@ -213,6 +221,7 @@ export class ViewGun {
   }
 
   resize(w, h) {
+    this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // keep the gun the same size on wide screens
     this.camera.fov = w / h > 0.75 ? 40 : 55;
@@ -287,12 +296,12 @@ export class ViewGun {
     return { x: (v.x + 1) / 2 * w, y: (1 - v.y) / 2 * h };
   }
 
-  render(renderer) {
-    if (!this.visible) return;
-    const auto = renderer.autoClear;
-    renderer.autoClear = false;
-    renderer.clearDepth();
-    renderer.render(this.scene, this.camera);
-    renderer.autoClear = auto;
+  render() {
+    if (!this.visible) {
+      if (this._drawn) { this.renderer.clear(); this._drawn = false; }
+      return;
+    }
+    this.renderer.render(this.scene, this.camera);
+    this._drawn = true;
   }
 }

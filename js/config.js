@@ -108,25 +108,32 @@ export const CONFIG = {
   recoilDeg: 9,
   recoilMs: 320,
   // --- monsters fight back
-  monsterFirstShotMs: [4000, 7000],
-  monsterShotMs: [6000, 11000],     // time between shots of one monster
+  monsterFirstShotMs: [6000, 9000],
+  monsterShotMs: [10000, 16000],    // time between shots of one monster
   monsterChargeMs: 850,             // the monster glows before it shoots (time to react)
   monsterSightDeg: 55,              // only monsters you are looking at shoot
   orbSpeed: 2.4,                    // m/s: about 1.5 s to reach you, you can shoot it down
-  orbMissChance: 0.3,
+  orbMissChance: 0.72,              // about 1 shot in 3-4 hits you
   maxOrbs: 2,
-  monsterPeekSideChance: 0.35,      // peek out at the side of the cover instead of over it
+  monsterPeekSideChance: 0.3,       // peek out at the side of the cover instead of over it
+  hideFraction: 0.6,
+  nearFurnitureMeters: 2.2,
+  personMaskMaxAgeMs: 700,          // people move: only a fresh outline covers virtual things         // furniture closer than this hides every virtual thing behind it
+  monsterMinDist: 2.6,              // meters: monsters behind close furniture stand a bit further back                // this much of a monster stays behind the furniture
+  minCoverAngle: 0.08,              // furniture smaller than this on screen (radians) is not a hiding place
+  maskMaxAgeMs: 4000,               // furniture outline older than this: the monster stays out of sight
+  firstMonsterWaitMs: 8000,         // at the start, wait this long for real furniture before using props
   furnitureMinScore: 0.4,
   playerHp: 4,                      // monster hit = 1, player hit = 2
   playerHitDamage: 2,
-  regenMs: 40000,                   // +1 health after this long without damage
+  regenMs: 30000,                   // +1 health after this long without damage
   deadMs: 30000,                    // after dying: can't shoot and can't be hit
   stealPoints: 5,
   lootRadiusMeters: 200,
   lootMaxAgeMs: 6 * 3600000,
   lootRefreshMs: 20000,
-  monsterMax: 3,            // most monsters a player can have waiting
-  monsterGrantMs: 180000,   // a new monster every 3 minutes (also while the app is closed)
+  monsterMax: 1,            // one monster at a time
+  monsterGrantMs: 300000,   // the next one comes 5 minutes after the last one died
   stepBonusMs: 1500,        // each step while walking brings the next one 1.5 s sooner
   worldClusters: 6,          // small groups of props around the player (not everywhere)
 

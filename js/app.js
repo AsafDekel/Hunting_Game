@@ -793,6 +793,7 @@ async function refreshDebugPlayers() {
 // ---------------------------------------------------------------- game
 
 const world = new World3D(CONFIG, $("world-canvas"));
+world.gunCanvas = $("gun-canvas");
 world.onEvent = (name, data) => {
   if (name === "growl") play("monsterGrowl", data.pan);
   if (name === "teleport") play("teleport");
@@ -829,7 +830,6 @@ async function startGame() {
   const granted = await orientation;
   await new Promise(r => setTimeout(r, granted ? 600 : 0));
   world.generate(!world.oriented);
-  syncMonsters(true);
   game.monsterTimer = setInterval(() => { syncMonsters(false); tickLife(); }, 1000);
   resizeCanvas();
   $("btn-floor").hidden = false;
@@ -837,6 +837,7 @@ async function startGame() {
   await refreshCandidates();
   game.refreshTimer = setInterval(refreshCandidates, CONFIG.candidateRefreshMs);
   game.running = true;
+  game.startedAt = Date.now();
   game.bullets = new Bullets();
   game.hp = CONFIG.playerHp;
   game.lastDamage = Date.now();
@@ -961,10 +962,19 @@ async function detectLoop() {
       if (!game.running) break;
       const now = Date.now();
       dropOwnArm(scene);
+      // real people stand in front of the virtual world: their outline covers monsters and props
+      {
+        const g = geometry();
+        const toScreen = b => ({ x: g.ox + b.x * g.scale, y: g.oy + b.y * g.scale, w: b.w * g.scale, h: b.h * g.scale });
+        game.personMasks = scene.persons.filter(p => p.mask).map(p => ({
+          box: toScreen(p.mask.box), gw: p.mask.gw, gh: p.mask.gh, data: p.mask.data, q, at: performance.now(), canvas: makeMaskCanvas(p.mask)
+        }));
+      }
       if (q && scene.furniture && scene.furniture.length) {
         const g = geometry();
         for (const f of scene.furniture) {
-          world.addCover({ x: g.ox + f.box.x * g.scale, y: g.oy + f.box.y * g.scale, w: f.box.w * g.scale, h: f.box.h * g.scale }, q, f.label);
+          const toScreen = b => ({ x: g.ox + b.x * g.scale, y: g.oy + b.y * g.scale, w: b.w * g.scale, h: b.h * g.scale });
+          world.addCover(toScreen(f.box), q, f.label, f.mask ? { ...f.mask, box: toScreen(f.mask.box) } : null);
         }
       }
       const tracks = game.tracker.update(buildEntities(scene, CONFIG), game.candidates, now);
@@ -1011,11 +1021,13 @@ const toScreen = (b, g) => ({ x: g.ox + b.x * g.scale, y: g.oy + b.y * g.scale, 
 function resizeCanvas() {
   const v = $("game-video");
   world.resize(v.clientWidth, v.clientHeight, v.videoWidth, v.videoHeight);
-  const c = $("game-canvas");
   const dpr = window.devicePixelRatio || 1;
-  c.width = Math.round(c.clientWidth * dpr);
-  c.height = Math.round(c.clientHeight * dpr);
-  c.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+  for (const id of ["game-canvas", "occlude-canvas"]) {
+    const c = $(id);
+    c.width = Math.round(c.clientWidth * dpr);
+    c.height = Math.round(c.clientHeight * dpr);
+    c.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
 }
 window.addEventListener("resize", () => { if (state.screen === "game") resizeCanvas(); });
 
@@ -1100,7 +1112,7 @@ function targetUnderCrosshair(point) {
     return { type: t.kind, track: t, x: h.x + h.w / 2, y: h.y + h.h * 1.2 };
   }
   const m = world.monsterAt(c.x, c.y);
-  if (m) return { type: "monster", monster: m, x: m.screen.cx, y: m.screen.cy };
+  if (m && !hiddenAt(m, c.x, c.y)) return { type: "monster", monster: m, x: m.screen.cx, y: m.screen.cy };
   return null;
 }
 
@@ -1114,6 +1126,7 @@ function renderLoop() {
 
   updateViews(g);
   world.render(now, $("game-video"), game.tracks.filter(t => t.view).map(t => t.view.body));
+  drawOcclusion(g);
   world.attacks = game.running && !isDead() && $("floor-calib").hidden && !state.pendingHits.length;
   drawTags(ctx);
   drawLootTags(ctx);
@@ -1563,6 +1576,97 @@ function shake() {
   el.classList.remove("recoil"); void el.offsetWidth; el.classList.add("recoil");
 }
 
+// --- monsters hiding behind real furniture -------------------------------------------------
+// The monster is drawn by the 3D world; then the real furniture pixels from the camera, cut along the
+// furniture's outline (from the segmentation model), are drawn back over it. So the sofa really covers it.
+
+const occ = { tmp: document.createElement("canvas") };
+
+/** Where the furniture outline is now (it was seen a moment ago; the phone may have turned since). */
+function maskNow(mask) {
+  const b = mask.box;
+  const p = world.reproject(b.x + b.w / 2, b.y + b.h / 2, mask.q);
+  return { x: p.x - b.w / 2, y: p.y - b.h / 2, w: b.w, h: b.h };
+}
+
+function drawOcclusion(g) {
+  const c = $("occlude-canvas");
+  const ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, g.dw, g.dh);
+  occ.drawn = [];
+  const video = $("game-video");
+  const now = performance.now();
+  if (!video.videoWidth) return;
+  const done = new Set();
+  // 1) furniture close to you hides everything virtual behind it
+  for (const a of world.nearFurniture(CONFIG.maskMaxAgeMs)) {
+    const mb = maskNow(a.mask);
+    paintFurniture(ctx, g, video, a.mask, mb, mb);
+    done.add(a.mask);
+  }
+  // 2) people in the room (outline from the last detection, if recent)
+  for (const pm of game.personMasks || []) {
+    if (now - pm.at > CONFIG.personMaskMaxAgeMs) continue;
+    const mb = pm.q ? maskNow(pm) : pm.box;
+    paintFurniture(ctx, g, video, pm, mb, mb);
+  }
+  // 3) a monster hiding behind (further) furniture: that furniture covers it
+  for (const { monster: m, mask } of world.occluders()) {
+    const fresh = mask && now - mask.at < CONFIG.maskMaxAgeMs;
+    const box = world.monsterScreenBox(m);
+    const onScreen = box && box.x < g.dw && box.y < g.dh && box.x + box.w > 0 && box.y + box.h > 0;
+    // no fresh outline of its furniture while it's on screen → it stays out of sight (no floating halves)
+    m.group.visible = !onScreen || !!fresh;
+    if (!fresh || !onScreen || done.has(mask)) continue;
+    const mb = maskNow(mask);
+    paintFurniture(ctx, g, video, mask, mb, { x: box.x - 8, y: box.y - 8, w: box.w + 16, h: box.h + 16 });
+  }
+}
+
+function makeMaskCanvas(mask) {
+  const c = document.createElement("canvas");
+  c.width = mask.gw; c.height = mask.gh;
+  const g = c.getContext("2d");
+  const img = g.createImageData(mask.gw, mask.gh);
+  for (let i = 0; i < mask.data.length; i++) {
+    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = 255;
+    img.data[i * 4 + 3] = Math.max(0, Math.min(1, (mask.data[i] / 255 - 0.4) / 0.2)) * 255;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+/** Draws the real camera pixels of a piece of furniture (inside its outline, within `clip`). */
+function paintFurniture(ctx, g, video, mask, mb, clip) {
+  const x0 = Math.max(Math.floor(clip.x), Math.floor(mb.x), 0), y0 = Math.max(Math.floor(clip.y), Math.floor(mb.y), 0);
+  const x1 = Math.min(Math.ceil(clip.x + clip.w), Math.ceil(mb.x + mb.w), g.dw), y1 = Math.min(Math.ceil(clip.y + clip.h), Math.ceil(mb.y + mb.h), g.dh);
+  const w = x1 - x0, h = y1 - y0;
+  if (w < 2 || h < 2) return;
+  const t = occ.tmp;
+  if (t.width < w) t.width = w;
+  if (t.height < h) t.height = h;
+  const tc = t.getContext("2d");
+  tc.globalCompositeOperation = "copy";
+  tc.drawImage(video, (x0 - g.ox) / g.scale, (y0 - g.oy) / g.scale, w / g.scale, h / g.scale, 0, 0, w, h);
+  tc.globalCompositeOperation = "destination-in";
+  tc.imageSmoothingEnabled = true;
+  tc.drawImage(mask.canvas, mb.x - x0, mb.y - y0, mb.w, mb.h);
+  ctx.drawImage(t, 0, 0, w, h, x0, y0, w, h);
+  occ.drawn.push({ mask, mb, clip: { x: x0, y: y0, w, h } });
+}
+
+/** Is this point of a monster hidden behind real furniture? (Then the shot hits the sofa.) */
+function hiddenAt(m, x, y) {
+  for (const d of occ.drawn || []) {
+    const { mask, mb, clip } = d;
+    if (x < clip.x || y < clip.y || x > clip.x + clip.w || y > clip.y + clip.h) continue;
+    const gx = Math.floor(((x - mb.x) / mb.w) * mask.gw), gy = Math.floor(((y - mb.y) / mb.h) * mask.gh);
+    if (gx < 0 || gy < 0 || gx >= mask.gw || gy >= mask.gh) continue;
+    if (mask.data[gy * mask.gw + gx] > 140) return true;
+  }
+  return false;
+}
+
 // --- health, death and loot ---------------------------------------------------------------
 
 const deadKey = () => `facetag:deadUntil:${state.pid}`;
@@ -1710,6 +1814,11 @@ function syncMonsters(first) {
   if (!bank) return;
   const added = bank.accrue();
   let alive = world.aliveCount();
+  // monsters only appear behind something: give the camera a moment to find real furniture first
+  if (alive < bank.available && !world.hasRealCover() && Date.now() - (game.startedAt || 0) < CONFIG.firstMonsterWaitMs) {
+    $("hud-monsters").textContent = "מפלצת מחפשת מקום מסתור…";
+    return;
+  }
   let spawned = 0;
   while (alive < bank.available) {
     world.spawnMonster(first && alive === 0);
@@ -1718,10 +1827,10 @@ function syncMonsters(first) {
   if (spawned && !first) { play("teleport"); showFeedback("מפלצת חדשה הגיעה! חפש אותה", "info"); }
   const ms = bank.msToNext();
   const el = $("hud-monsters");
-  if (ms == null) el.textContent = `מפלצות: ${alive} (מלא)`;
+  if (ms == null) el.textContent = alive ? "מפלצת מסתתרת בחדר" : "";
   else {
     const sec = Math.ceil(ms / 1000);
-    el.textContent = `מפלצות: ${alive} · הבאה בעוד ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+    el.textContent = `מפלצת הבאה בעוד ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")} (הליכה מקרבת)`;
   }
   void added;
 }

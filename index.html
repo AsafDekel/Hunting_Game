@@ -128,7 +128,7 @@
         <button id="btn-switch-user" class="danger">החלף משתמש (רישום שחקן חדש בטלפון הזה)</button>
       </div>
     </details>
-    <p class="version">FaceTag · גרסה 10</p>
+    <p class="version">FaceTag · גרסה 11</p>
   </section>
 
   <section id="screen-scores" class="screen" hidden>
@@ -145,6 +145,8 @@
   <section id="screen-game" class="screen game" hidden dir="ltr">
     <video id="game-video" playsinline muted autoplay></video>
     <canvas id="world-canvas"></canvas>
+    <canvas id="occlude-canvas"></canvas>
+    <canvas id="gun-canvas"></canvas>
     <canvas id="game-canvas"></canvas>
     <div id="game-flash" class="flash-layer"></div>
     <div id="hurt-layer" class="hurt-layer"></div>

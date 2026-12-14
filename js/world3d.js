@@ -556,19 +556,13 @@ export class World3D {
     catcher.rotation.x = -Math.PI / 2;
     catcher.receiveShadow = true;
     scene.add(catcher);
-    // invisible floor that hides whatever is below it (monsters ducking behind cover)
-    const floorMask = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshBasicMaterial({ colorWrite: false }));
-    floorMask.rotation.x = -Math.PI / 2;
-    floorMask.position.y = -0.002;
-    floorMask.renderOrder = -2;
-    scene.add(floorMask);
-    this.covers = [];
+    this.anchors = [];
     this.orbs = [];
     this.attacks = false;
 
     this.root = new THREE.Group();
     scene.add(this.root);
-    this.gun = new ViewGun(scene.environment);
+    this.gun = new ViewGun(this.gunCanvas || document.createElement("canvas"));
     if (this._gunWanted) this.gun.visible = true;
     this.raycaster = new THREE.Raycaster();
     this._q = new THREE.Quaternion();
@@ -682,8 +676,7 @@ export class World3D {
     for (const m of this.monsters) this.root.remove(m.group);
     this.clusters = [];
     this.monsters = [];
-    for (const c of this.covers) this.scene.remove(c.mesh);
-    this.covers = [];
+    this.anchors = [];
     for (const o of this.orbs) this.scene.remove(o.group);
     this.orbs = [];
 
@@ -779,10 +772,14 @@ export class World3D {
     m.puffColor = m.mats[0]?.color ? "#" + m.mats[0].color.getHexString() : "#ffffff";
     m.dist = rand(2.6, 4.2);
     m.rise = 0;
+    // its height from the group origin (without the floor shadow), to hide the right part of it
+    const bb = new THREE.Box3().setFromObject(m.group);
+    m.botY = bb.min.y; m.topY = bb.max.y;
     m.nextShot = performance.now() + rand(...this.cfg.monsterFirstShotMs);
     if (spot) this._placeAtSpot(m, spot);
     if (loot) this.setLoot(m, loot.id, loot.points);
-    m.group.add(contactShadow(m.radius * 1.1));
+    m.shadowMesh = contactShadow(m.radius * 1.1);
+    m.group.add(m.shadowMesh);
     shade(m.group);
     m.group.traverse(o => { if (o.isMesh) o.userData.monster = m; });
     for (const mat of m.mats) { mat.userData.baseE = mat.emissive.clone(); mat.userData.baseI = mat.emissiveIntensity; }
@@ -886,10 +883,8 @@ export class World3D {
     }
     this._updatePuffs(now);
     this.renderer.render(this.scene, this.camera);
-    if (this.gun.visible) {
-      this.gun.update(now, this.oriented ? this.camera.quaternion : null);
-      this.gun.render(this.renderer);
-    }
+    if (this.gun.visible) this.gun.update(now, this.oriented ? this.camera.quaternion : null);
+    this.gun.render();
   }
 
   _animateMonster(m, now, t) {
@@ -902,17 +897,19 @@ export class World3D {
       const spot = this._pickCover(false, m);
       if (spot) this._placeAtSpot(m, spot);
       else {
-        m.spot = null;
+        m.spot = null; m.anchor = null;
         m.yaw = m.homeYaw + rand(-0.5, 0.5) * (this.fallback ? 0.4 : 1);
         m.dist = rand(2.6, 4.2);
       }
       this.onEvent?.("teleport", {});
     }
-    const x = Math.sin(m.yaw) * m.dist, z = -Math.cos(m.yaw) * m.dist;
-    // behind cover: duck down, rise up to shoot
+    // behind cover: mostly hidden, comes up to shoot
     const riseTarget = m.charging || now - (m.lastShot || -1e9) < 700 || m.dying ? 1 : 0;
     m.rise += (riseTarget - m.rise) * 0.12;
-    m.group.position.set(x, m.spot && m.spot.duck ? -m.spot.duck * (1 - m.rise) : 0, z);
+    if (m.anchor) this._anchorPose(m);
+    else m.group.position.set(Math.sin(m.yaw) * m.dist, 0, -Math.cos(m.yaw) * m.dist);
+    if (m.shadowMesh) m.shadowMesh.visible = !m.anchor;
+    const x = m.group.position.x, z = m.group.position.z;
     // Turn towards a gaze target: mostly the player, sometimes look around.
     if (now > m.nextGaze) {
       m.nextGaze = now + rand(1500, 4000);
@@ -1002,79 +999,108 @@ export class World3D {
   }
 
   /**
-   * A piece of real furniture seen by the camera (box in screen pixels, camera rotation q when seen).
-   * It becomes an invisible 3D block: it hides what is behind it, and monsters hide behind it.
+   * A piece of real furniture seen by the camera (box and silhouette mask in screen pixels, camera
+   * rotation q when seen). It becomes a hiding place: a monster stands behind it, and the app draws
+   * the real furniture pixels (inside its silhouette) over the hidden part of the monster.
    */
-  addCover(box, q, label) {
+  addCover(box, q, label, mask) {
     if (!this._ready || !this.oriented || !q || !this._w) return;
     const kind = COVER_KINDS[label];
-    if (!kind) return;
+    if (!kind || box.y <= 6) return;                         // its top must be visible
     const fh = this.floorHeight;
-    const bottomCut = box.y + box.h > this._h - 6, topCut = box.y <= 6;
-    let px, pz, height;
-    if (!bottomCut) {
-      // distance from where it stands on the floor
-      const bottom = this._rayDir(box.x + box.w / 2, box.y + box.h, q);
-      if (bottom.y > -0.08) return;                           // looking too flat to measure distance
-      const tt = fh / -bottom.y;
-      px = bottom.x * tt; pz = bottom.z * tt;
-    } else {
-      // close furniture cut by the screen edge: use its top and a typical height
-      if (topCut) return;
-      const top = this._rayDir(box.x + box.w / 2, box.y, q);
-      const drop = fh - kind.typH;
-      if (top.y > -0.04 || drop <= 0.05) return;
-      const tt = drop / -top.y;
-      px = top.x * tt; pz = top.z * tt;
-      height = kind.typH;
-    }
-    const dist = Math.hypot(px, pz);
-    if (dist < 0.8 || dist > 6) return;
+    const top = this._rayDir(box.x + box.w / 2, box.y, q);
     const yb = Math.min(box.y + box.h, this._h - 1);
-    const l = this._rayDir(box.x, yb, q), r = this._rayDir(box.x + box.w, yb, q);
-    const span = Math.abs(angDiff(Math.atan2(l.x, -l.z), Math.atan2(r.x, -r.z)));
-    const width = Math.min(3.2, Math.max(0.35, span * dist));
-    if (height === undefined) {
-      height = kind.maxH;
-      if (!topCut) {
-        const top = this._rayDir(box.x + box.w / 2, box.y, q);
-        height = Math.min(kind.maxH, Math.max(0.3, fh + top.y * (dist / (Math.hypot(top.x, top.z) || 1e-6))));
+    const bot = this._rayDir(box.x + box.w / 2, yb, q);
+    const l = this._rayDir(box.x, box.y + box.h * 0.3, q), r = this._rayDir(box.x + box.w, box.y + box.h * 0.3, q);
+    const wAng = l.angleTo(r), hAng = top.angleTo(bot);
+    // distance: from where it stands on the floor, else from its typical height
+    let dist = null;
+    if (box.y + box.h < this._h - 6 && bot.y < -0.08) {
+      const t = fh / -bot.y; dist = Math.hypot(bot.x * t, bot.z * t);
+    } else if (top.y < -0.04 && fh - kind.typH > 0.05) {
+      const t = (fh - kind.typH) / -top.y; dist = Math.hypot(top.x * t, top.z * t);
+    }
+    dist = Math.min(6, Math.max(0.8, dist ?? 2.5));
+    let a = this.anchors.find(x => x.label === label && x.dir.angleTo(top) < 0.16);
+    if (a) {
+      a.dir.lerp(top, 0.35).normalize();
+      a.dist += (dist - a.dist) * 0.3;
+      a.wAng += (wAng - a.wAng) * 0.35;
+      a.hAng += (hAng - a.hAng) * 0.35;
+      a.count++;
+    } else {
+      if (this.anchors.length >= 12) {
+        const old = this.anchors.filter(x => !this.monsters.some(m => m.anchor === x)).sort((p, q2) => p.seenAt - q2.seenAt)[0];
+        if (!old) return;
+        this.anchors = this.anchors.filter(x => x !== old);
       }
+      a = { id: Math.random().toString(36).slice(2), label, dir: top.clone(), dist, wAng, hAng, count: 1 };
+      this.anchors.push(a);
     }
-    const yaw = Math.atan2(px, -pz);
-    const near = this.covers.find(c => Math.abs(angDiff(c.yaw, yaw)) < 0.18 && Math.abs(c.dist - dist) < 0.9);
-    if (near) {
-      const a = 0.3;
-      near.yaw = near.yaw + angDiff(near.yaw, yaw) * a;
-      near.dist += (dist - near.dist) * a;
-      near.width += (width - near.width) * a;
-      near.height += (height - near.height) * a;
-      near.count++;
-      near.seenAt = performance.now();
-      this._shapeCover(near);
-      return;
-    }
-    if (this.covers.length >= 10) return;
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ colorWrite: false }));
-    mesh.renderOrder = -1;
-    const c = { mesh, yaw, dist, width, height, depth: kind.depth, label, count: 1, seenAt: performance.now(), virtual: false };
-    this._shapeCover(c);
-    this.scene.add(mesh);
-    this.covers.push(c);
+    a.seenAt = performance.now();
+    if (mask) a.mask = { box: mask.box, gw: mask.gw, gh: mask.gh, data: mask.data, q: q.clone(), at: performance.now(), canvas: maskCanvas(mask) };
   }
 
-  _shapeCover(c) {
-    const d = c.dist + c.depth / 2;
-    c.mesh.scale.set(c.width, c.height, c.depth);
-    c.mesh.position.set(Math.sin(c.yaw) * d, c.height / 2, -Math.cos(c.yaw) * d);
-    c.mesh.rotation.y = -c.yaw;
-    c.mesh.visible = c.count >= 2 || this.debugCovers;
-    if (this.debugCovers) { c.mesh.material.colorWrite = true; c.mesh.material.color?.set(0xff00ff); c.mesh.material.transparent = true; c.mesh.material.opacity = 0.35; }
+  /** Monsters that hide behind real furniture right now, with that furniture's latest silhouette. */
+  occluders() {
+    return this.monsters.filter(m => m.anchor && !m.dying).map(m => ({ monster: m, mask: m.anchor.mask || null }));
   }
 
-  /** Hiding places: real furniture (seen at least twice) and the virtual props. */
+  /** Real furniture closer than every virtual thing: it covers the whole virtual world where it is. */
+  nearFurniture(maxAge) {
+    const now = performance.now();
+    return this.anchors.filter(a => a.mask && a.count >= 2 && a.dist < this.cfg.nearFurnitureMeters && now - a.mask.at < maxAge);
+  }
+
+  /** Screen rectangle of a monster. */
+  monsterScreenBox(m) {
+    const b = new THREE.Box3().setFromObject(m.group);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, any = false;
+    for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) {
+      const p = new THREE.Vector3(x, y, z).project(this.camera);
+      if (p.z > 1) continue;
+      any = true;
+      const sx = (p.x + 1) / 2 * this._w, sy = (1 - p.y) / 2 * this._h;
+      x0 = Math.min(x0, sx); y0 = Math.min(y0, sy); x1 = Math.max(x1, sx); y1 = Math.max(y1, sy);
+    }
+    return any ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+  }
+
+  /** Where a monster behind a real object stands: on the line to the object's top (or side). */
+  _anchorPose(m) {
+    const a = m.anchor;
+    const H = m.topY - m.botY, W = m.radius * 2;
+    const hide = m.peek === "top" ? this.cfg.hideFraction : 0.5;
+    // far enough behind the object that the hidden part fits inside its outline on screen
+    let D = Math.max(a.dist + 0.35, this.cfg.monsterMinDist, (hide * H) / (0.8 * a.hAng));
+    if (m.peek === "side") D = Math.max(D, H / (0.85 * a.hAng));
+    D = Math.min(D, 9);
+    const up = new THREE.Vector3(0, 1, 0);
+    const dir = a.dir.clone();
+    let y;
+    if (m.peek === "top") {
+      dir.applyAxisAngle(up, m.lateral * a.wAng * 0.4);
+      const P = this.camera.position.clone().addScaledVector(dir, D);
+      y = P.y - (m.botY + hide * H) + m.rise * 0.3 * H;
+      m.group.position.set(P.x, y, P.z);
+    } else {
+      // at the left/right edge, half of it sticks out; leans out more to shoot
+      const out = (-0.05 * W + m.rise * 0.3 * W) / D;
+      dir.applyAxisAngle(up, -m.side * (a.wAng / 2 + out));
+      const axis = new THREE.Vector3().crossVectors(dir, up).normalize();
+      dir.applyAxisAngle(axis, -a.hAng * 0.5);
+      const P = this.camera.position.clone().addScaledVector(dir, D);
+      m.group.position.set(P.x, P.y - (m.botY + 0.5 * H), P.z);
+    }
+    m.yaw = Math.atan2(m.group.position.x, -m.group.position.z);
+    m.dist = Math.hypot(m.group.position.x, m.group.position.z);
+  }
+
+  /** Hiding places: real furniture (seen at least twice, big enough) and the virtual props. */
   _hidingSpots() {
-    const spots = this.covers.filter(c => c.count >= 2).map(c => ({ ...c, weight: 3, ref: c }));
+    const spots = this.anchors
+      .filter(a => a.count >= 2 && a.hAng > this.cfg.minCoverAngle && a.wAng > this.cfg.minCoverAngle)
+      .map(a => ({ anchor: a, yaw: Math.atan2(a.dir.x, -a.dir.z), weight: 5, ref: a }));
     if (!this.fallback) for (const cl of this.clusters) {
       const b = new THREE.Box3().setFromObject(cl.group);
       const size = b.getSize(new THREE.Vector3());
@@ -1084,6 +1110,10 @@ export class World3D {
       spots.push({ yaw: Math.atan2(pos.x, -pos.z), dist: Math.hypot(pos.x, pos.z) - r, width: r * 2, height: size.y, depth: r * 2, virtual: true, weight: 1, ref: cl });
     }
     return spots;
+  }
+
+  hasRealCover() {
+    return this._hidingSpots().some(s => s.anchor);
   }
 
   /** A free hiding spot: in view for the first monster, otherwise preferably out of view. */
@@ -1104,22 +1134,28 @@ export class World3D {
     return scored[0].sp;
   }
 
-  /** Puts a monster behind a hiding spot: ducking behind it, or peeking out at its side. */
+  /** Puts a monster behind a hiding spot: over its top or peeking out at its side. */
   _placeAtSpot(m, sp) {
-    const side = Math.random() < this.cfg.monsterPeekSideChance;
+    m.spot = { ref: sp.ref };
+    if (sp.anchor) {
+      m.anchor = sp.anchor;
+      const tall = sp.anchor.label === "chair" || sp.anchor.label === "potted plant";
+      m.peek = Math.random() < (tall ? 0.6 : this.cfg.monsterPeekSideChance) ? "side" : "top";
+      m.side = Math.random() < 0.5 ? -1 : 1;
+      m.lateral = rand(-1, 1);
+      return;
+    }
+    m.anchor = null;
+    // virtual prop: real 3D occlusion, nothing sinks into the floor
+    const side = Math.random() < 0.5;
     const halfAng = Math.atan2(sp.width / 2, sp.dist);
     if (side) {
       const sgn = Math.random() < 0.5 ? -1 : 1;
       m.yaw = sp.yaw + sgn * (halfAng + Math.atan2(m.radius * 0.35, sp.dist));
       m.dist = sp.dist + sp.depth * 0.55;
-      m.spot = { ref: sp.ref, duck: 0 };
     } else {
       m.yaw = sp.yaw + rand(-0.4, 0.4) * halfAng;
       m.dist = sp.dist + sp.depth + m.radius * 0.6 + 0.1;
-      // duck so about a third sticks out above the cover; rises fully to shoot
-      const top = m.hover ? m.hoverY + m.height * 0.5 : m.height;
-      const duck = Math.max(0, top - sp.height - top * 0.35);
-      m.spot = { ref: sp.ref, duck };
     }
     m.homeYaw = m.yaw;
   }
@@ -1127,7 +1163,7 @@ export class World3D {
   // ------------------------------------------------------------------ monsters shooting back
 
   _monsterAI(m, now) {
-    if (m.dying || now - m.born < 1500) { m.charging = 0; return; }
+    if (m.dying || now - m.born < 1500 || !m.group.visible) { m.charging = 0; return; }
     if (!this.attacks) { m.charging = 0; m.nextShot = Math.max(m.nextShot, now + 2000); return; }
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
     const to = m.group.position.clone().setY(m.height * 0.5).sub(this.camera.position).normalize();
@@ -1279,8 +1315,8 @@ export class World3D {
   monsterAt(x, y) {
     if (!this._ready || !this.monsters.length) return null;
     this.raycaster.setFromCamera(new THREE.Vector2((x / this._w) * 2 - 1, -(y / this._h) * 2 + 1), this.camera);
-    const blockers = [...this.covers.filter(c => c.count >= 2).map(c => c.mesh), ...this.clusters.map(c => c.group)];
-    const hits = this.raycaster.intersectObjects([...this.monsters.filter(m => !m.dying).map(m => m.group), ...blockers], true);
+    const blockers = this.clusters.map(c => c.group);
+    const hits = this.raycaster.intersectObjects([...this.monsters.filter(m => !m.dying && m.group.visible).map(m => m.group), ...blockers], true);
     // the first thing on the line must be the monster (not the sofa / crate it hides behind)
     const m = hits.length ? hits[0].object.userData.monster : null;
     if (!m) return null;
@@ -1313,6 +1349,20 @@ const COVER_KINDS = {
   chair: { depth: 0.5, maxH: 1.0, typH: 0.9 },
   "potted plant": { depth: 0.4, maxH: 1.3, typH: 0.8 }
 };
+/** Silhouette mask (alpha grid) → canvas; edges sharpened so the background doesn't ghost over monsters. */
+function maskCanvas(mask) {
+  const c = document.createElement("canvas");
+  c.width = mask.gw; c.height = mask.gh;
+  const g = c.getContext("2d");
+  const img = g.createImageData(mask.gw, mask.gh);
+  for (let i = 0; i < mask.data.length; i++) {
+    const a = Math.max(0, Math.min(1, (mask.data[i] / 255 - 0.4) / 0.2));
+    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = 255;
+    img.data[i * 4 + 3] = a * 255;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
 function angDiff(a, b) { return Math.atan2(Math.sin(b - a), Math.cos(b - a)); }
 
 let _orbTex = null;
