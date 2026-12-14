@@ -49,6 +49,12 @@ export class MonsterBank {
     this.save();
   }
 
+  /** Proof-of-concept button: a monster is due right now. */
+  grantNow() {
+    this.available = this.cfg.monsterMax;
+    this.save();
+  }
+
   msToNext(now = Date.now()) {
     return this.available >= this.cfg.monsterMax ? null : Math.max(0, this.nextAt - now);
   }

@@ -514,7 +514,7 @@ export class World3D {
     if (!view) return false;
     let best = null;
     for (const kind of kinds) {
-      const spot = this.sceneModel.requestSpot(this.thingSpec(kind), view, now, { avoid: this.monsters.map(m => m.spot).filter(Boolean) });
+      const spot = this.sceneModel.requestSpot(this.thingSpec(kind), view, now, { allowOpen: true, avoid: this.monsters.map(m => m.spot).filter(Boolean) });
       if (spot && (!best || spot.score > best.spot.score)) best = { kind, spot };
     }
     if (!best) return false;

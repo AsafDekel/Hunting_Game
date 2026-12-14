@@ -23,16 +23,29 @@ test("contours find the flat top of a sofa", () => {
   assert.ok(runs.length >= 1 && runs[0].end - runs[0].start > s.mask.gw * 0.6);
 });
 
-test("a tall monster gets a place behind the sofa, feet on the floor behind it", () => {
+test("a monster stands whole beside the furniture, level with its front (v20: never half hidden)", () => {
+  const view = makeView({ height: 1.4, pitchDeg: -12 });
+  const sm = new SceneModel(CONFIG);
+  const chair = box({ x: 0.2, dist: 3.0, w: 0.6, h: 0.9, d: 0.5 });
+  seen(sm, view, [silhouette(view, [chair], "chair")]);
+  for (const thing of [THINGS.imp, THINGS.slime]) {
+    const spot = sm.requestSpot(thing, view, 2600);
+    assert.ok(spot, "refused: " + sm.lastRefusal);
+    assert.equal(spot.pose, "beside");
+    const res = sm.check(spot, thing, view, 2600);
+    assert.ok(res.cov.hidden <= 0.05, `whole: hidden share ${res.cov.hidden}`);
+    assert.ok(spot.dist >= 2.9 && spot.dist <= 3.4, `level with the chair: ${spot.dist}`);
+    // not inside the chair: its centre is outside the chair's width
+    const p = sm.position(spot, thing);
+    assert.ok(p.x + thing.radius <= chair.min.x + 0.01 || p.x - thing.radius >= chair.max.x - 0.01, `beside, not inside: x ${p.x.toFixed(2)}`);
+  }
+});
+
+test("a sofa filling the whole screen leaves no room beside it: nothing is placed", () => {
   const view = makeView();
   const sm = new SceneModel(CONFIG);
-  seen(sm, view, [silhouette(view, [sofa()])]);
-  const spot = sm.requestSpot(THINGS.imp, view, 2600);
-  assert.ok(spot, "refused: " + sm.lastRefusal);
-  assert.ok(["over", "side"].includes(spot.pose));
-  assert.ok(spot.dist >= 2.5 + 0.9, `stands behind the sofa, not inside: ${spot.dist}`);
-  const res = sm.check(spot, THINGS.imp, view, 2600);
-  assert.ok(res.cov.hidden >= 0.3 && res.cov.hidden <= 0.75, `hidden share ${res.cov.hidden}`);
+  seen(sm, view, [silhouette(view, [box({ dist: 1.6, w: 3.0, h: 0.85, d: 0.9 })])]);
+  assert.equal(sm.requestSpot(THINGS.imp, view, 2600), null);
 });
 
 test("nothing hides 'behind' a bed seen from above", () => {

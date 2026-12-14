@@ -104,6 +104,7 @@
         <div class="stat"><div id="stat-deaths" class="stat-num">–</div><div class="muted">חוסלתי</div></div>
       </div>
       <button id="btn-scores" class="secondary">טבלת שחקנים</button>
+      <button id="btn-how-to-shoot" class="secondary">איך יורים? (הסבר ואימון מחדש)</button>
     </div>
 
     <button id="btn-play" class="primary big">התחל לשחק</button>
@@ -174,7 +175,10 @@
     </div>
     
     <div class="hud">
-      <button id="btn-exit" class="icon" aria-label="יציאה">✕</button>
+      <div class="hud-left">
+        <button id="btn-exit" class="icon" aria-label="יציאה">✕</button>
+        <button id="btn-spawn" class="icon spawn-btn" aria-label="מפלצת חדשה" title="מפלצת חדשה (לבדיקה)">👾</button>
+      </div>
       <div class="stats" dir="rtl">
         <div id="hud-score">נקודות: 0</div>
         <div class="hud-level"><b id="hud-lv">Lv 1</b><span class="xpbar"><i id="hud-xp"></i></span></div>
@@ -183,6 +187,19 @@
       </div>
     </div>
     <div id="game-feedback" class="feedback" hidden></div>
+    <div id="tutorial" class="modal tutorial" hidden dir="rtl">
+      <div class="modal-box">
+        <h2>איך יורים</h2>
+        <canvas id="tutorial-demo" class="tutorial-demo"></canvas>
+        <ol class="tutorial-steps">
+          <li><b>החזק</b> את האצבע על המסך: הטבעת מתמלאת. ככה בוחרים עוצמה.</li>
+          <li><b>החלק</b> בלי להרים לכיוון המטרה. נקודת הכיוון עפה, <b>עוברת את המטרה וחוזרת</b>. בעוצמה גבוהה היא מתנדנדת יותר.</li>
+          <li><b>שחרר</b> ברגע שהיא על המטרה. מחזיקים יותר משנייה? הירייה משתבשת.</li>
+        </ol>
+        <p class="small-text">ב-15 היריות הראשונות תראה את הנקודה בצהוב. אחר כך היא נעלמת, וצריך להרגיש את הקצב. ירייה קרובה למרכז המסך מדויקת יותר.</p>
+        <button id="btn-tutorial-ok" class="primary">הבנתי, בוא נתאמן</button>
+      </div>
+    </div>
     <div id="game-banner" class="banner" hidden dir="rtl"></div>
     <button id="btn-floor" class="icon floor-btn" aria-label="כיול רצפה">⌖</button>
     <button id="btn-spell" class="spell-btn locked" type="button" aria-label="בלתי פגיע" dir="rtl">

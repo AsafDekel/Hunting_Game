@@ -10,7 +10,7 @@ import { play, say, unlockAudio } from "./sound.js";
 import { normalizePhone, playerIdForPhone } from "./account.js";
 import { MonsterBank, StepCounter } from "./monsters.js";
 import { ShotInput } from "./game/shot-input.js";
-import { spreadPx, offsetOf, impactPoint, damageFor, quality } from "./game/shot.js";
+import { spreadPx, offsetOf, impactPoint, damageFor, quality, aimGainFor, glideKickFor, glideStep } from "./game/shot.js";
 import { Lasers } from "./render/laser.js";
 import { levelFor, maxHp, maxMana, xpFor, pvpDamage, unlocksAt, xpToReach } from "./game/progression.js";
 import { ManaPool, canCast, cast, isActive } from "./game/spells.js";
@@ -861,6 +861,7 @@ async function startGame() {
   resizeCanvas();
   detectLoop();
   startShotInput();
+  if (!localStorage.getItem(TUTORIAL_KEY)) openTutorial();
   requestAnimationFrame(renderLoop);
 }
 
@@ -888,6 +889,15 @@ function exitGame() {
   showHome();
 }
 $("btn-exit").onclick = exitGame;
+// proof of concept: a new monster now (the one in the room, if any, leaves)
+$("btn-spawn").onclick = () => {
+  if (!game.running || !game.bank) return;
+  for (const m of world.monsters.filter(m => !m.dying && !m.loot)) world._remove(m);
+  game.bank.grantNow();
+  play("teleport");
+  syncMonsters(false);
+  if (!world.aliveCount()) showFeedback("מחפש מקום למפלצת… כוון לרהיט", "info");
+};
 // --- floor calibration: standing/sitting preset + move a green circle onto the real floor
 function openFloorCalib() {
   $("floor-calib").hidden = false;
@@ -1109,6 +1119,17 @@ function onTagTap(x, y) {
   showFeedback("סומן כמסך: לא ייספר", "protected");
 }
 
+/**
+ * Where a person can be hit (v20: tighter than the detection box, which is loose around arms and legs and
+ * made the green lock fire on empty space). With a detected body: its middle 60% wide, top 85% tall.
+ * With only a face: head and shoulders.
+ */
+function hitZone(t) {
+  const b = t.view.body, h = t.view.head;
+  if (t.hasBody) return { x: b.x + b.w * 0.2, y: b.y, w: b.w * 0.6, h: b.h * 0.85 };
+  return { x: h.x - h.w * 0.6, y: h.y - h.h * 0.2, w: h.w * 2.2, h: h.h * 3.2 };
+}
+
 /** What is under the crosshair (or the aim point) right now: {type: "player"|"npc"|"monster", ...} or null. */
 function targetUnderCrosshair(point) {
   const g = geometry();
@@ -1116,7 +1137,7 @@ function targetUnderCrosshair(point) {
   const orb = world.orbAt(c.x, c.y); // a monster's shot flying at you: shoot it down
   if (orb) return { type: "orb", orb: orb.orb, x: orb.x, y: orb.y };
   const t = (game.rotating ? [] : game.tracks)
-    .filter(t => t.visible && t.view && !t.ignored && !t.self && (t.kind === "player" || t.kind === "npc") && containsPoint(t.view.body, c))
+    .filter(t => t.visible && t.view && !t.ignored && !t.self && (t.kind === "player" || t.kind === "npc") && containsPoint(hitZone(t), c))
     .sort((a, b) => Math.hypot(a.view.label.x - c.x, a.view.label.y - c.y) - Math.hypot(b.view.label.x - c.x, b.view.label.y - c.y))[0];
   if (t) {
     const h = t.view.head;
@@ -1164,7 +1185,7 @@ function renderLoop() {
   game.lasers?.draw(ctx, now);
   debug.drawShapes(ctx);
   const key = target ? (target.track ? `${target.type}:${target.track.id}` : target.monster ? `m:${target.monster.id}` : `o:${target.orb?.id}`) : null;
-  if (key && key !== game.lockKey) play("lock");
+  if (key && key !== game.lockKey && good) play("lock"); // only a target you can actually score on beeps
   game.lockKey = key;
 
   requestAnimationFrame(renderLoop);
@@ -1230,10 +1251,10 @@ function startShotInput() {
       !e.target.closest("button, .hud, .floor-calib, .modal") && performance.now() - (game.lastAttempt || 0) > CONFIG.attemptCooldownMs,
     isTagTap: (x, y) => !!tagAt(x, y),
     onTagTap,
-    onLock: () => play("lock"),
+    onLock: () => {},
     onDud: () => play("cooldown"),
-    onOverheat: () => { play("timingFail"); showFeedback("התחמם! החלק לכיוון כדי לירות", "miss"); },
-    onFizzle: () => { play("timingFail"); showFeedback("החזקת יותר מדי, שחרר מהר יותר", "miss"); },
+    onOverheat: () => misfire(),   // held too long without sliding
+    onFizzle: () => misfire(),     // slid, but held too long before letting go
     onFire: shotFired
   });
 }
@@ -1257,6 +1278,10 @@ function shotFired({ aim, power }) {
   // the beam goes to where the shot landed (not to the target's centre): you see how close it was
   shootBullet(shotOrigin(g), hit, target, () => resolveShot(target, { damage: damageFor(power, CONFIG.shot), power }), power);
   game.shotsFired = (game.shotsFired || 0) + 1;
+  if (training()) {
+    localStorage.setItem(TRAIN_KEY, String(trainingCount() + 1));
+    if (!training()) setTimeout(() => showBanner("סיימת אימון! מעכשיו בלי הסימון הצהוב — תסמוך על התזמון"), 900);
+  }
   if (game.shotsFired >= 3) localStorage.setItem("facetag:shotHintDone", "1");
   debug.set("shot", { power: +power.toFixed(2), offset: +offsetOf(aim, { x: g.dw / 2, y: g.dh / 2 }, size).toFixed(2), spreadPx: Math.round(spread), quality: q });
 }
@@ -1277,7 +1302,25 @@ function drawShotUI(ctx, g, sv, target, good) {
     ctx.beginPath(); ctx.arc(c.x, c.y, 26, 0, Math.PI * 2); ctx.stroke();
     ctx.strokeStyle = full ? `rgba(255,${200 + Math.sin(performance.now() / 60) * 55},80,1)` : "rgba(120,230,255,0.95)";
     ctx.beginPath(); ctx.arc(c.x, c.y, 26, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * sv.power); ctx.stroke();
-    // after the slide starts nothing shows where the shot will land: the player learns when to let go
+    // After the slide nothing shows where the shot will land — except while training (the first shots):
+    // then the hidden point and where the finger sends it are drawn, so the player sees the swing.
+    if (sv.state === "aiming" && training()) {
+      if (sv.target) {
+        ctx.strokeStyle = "rgba(255,255,255,0.5)"; ctx.lineWidth = 2; ctx.setLineDash([4, 4]);
+        ctx.beginPath(); ctx.arc(sv.target.x, sv.target.y, 12, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.strokeStyle = "rgba(255,210,60,0.95)"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(sv.aim.x, sv.aim.y, 10, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = "rgba(255,210,60,1)";
+      ctx.beginPath(); ctx.arc(sv.aim.x, sv.aim.y, 3.5, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  if (training()) {
+    const left = CONFIG.shot.trainingShots - trainingCount();
+    ctx.font = "bold 13px -apple-system, sans-serif"; ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(255,210,60,0.95)";
+    ctx.fillText(`אימון: הסימון הצהוב ייעלם בעוד ${left} יריות`, c.x, g.dh - 108);
   }
   if (!localStorage.getItem("facetag:shotHintDone")) {
     ctx.font = "bold 15px -apple-system, sans-serif"; ctx.textAlign = "center";
@@ -1288,6 +1331,77 @@ function drawShotUI(ctx, g, sv, target, good) {
 }
 
 /** Where shots start on screen: the pistol muzzle, or the bottom of the screen. */
+// --- learning the shot: an explanation with a moving example, then guided shots, then nothing on screen
+const TRAIN_KEY = "facetag:trainingShots", TUTORIAL_KEY = "facetag:shotTutorialSeen";
+const trainingCount = () => Number(localStorage.getItem(TRAIN_KEY) || 0);
+const training = () => trainingCount() < CONFIG.shot.trainingShots;
+
+function openTutorial() {
+  $("tutorial").hidden = false;
+  localStorage.setItem(TUTORIAL_KEY, "1");
+  const cv = $("tutorial-demo"), dpr = window.devicePixelRatio || 1;
+  cv.width = 280 * dpr; cv.height = 210 * dpr;
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const cfg = CONFIG.shot, center = { x: 140, y: 150 }, target = { x: 175, y: 55 }, size = { w: 280, h: 210 };
+  let t0 = performance.now();
+  const loop = now => {
+    if ($("tutorial").hidden) return;
+    const t = (now - t0) % 3200;
+    g.clearRect(0, 0, 280, 210);
+    // the target
+    g.fillStyle = "rgba(120,255,140,0.25)"; g.strokeStyle = "rgba(120,255,140,0.9)"; g.lineWidth = 2;
+    g.beginPath(); g.arc(target.x, target.y, 16, 0, Math.PI * 2); g.fill(); g.stroke();
+    // 0–0.9 s: holding, the ring fills
+    const power = Math.min(1, t / cfg.chargeMs);
+    g.strokeStyle = "rgba(255,255,255,0.25)"; g.lineWidth = 4;
+    g.beginPath(); g.arc(center.x, center.y, 16, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = power >= 1 ? "rgba(255,210,80,1)" : "rgba(120,230,255,0.95)";
+    g.beginPath(); g.arc(center.x, center.y, 16, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * power); g.stroke();
+    let label = "1. החזק: הטבעת מתמלאת";
+    if (t > cfg.chargeMs) {
+      // the finger slides toward the target; the yellow point is pushed past it and swings back
+      const ts = t - cfg.chargeMs, gain = aimGainFor(1, cfg);
+      const f = Math.min(1, ts / 140), slide = { x: (target.x - center.x) / gain * f, y: (target.y - center.y) / gain * f };
+      const cycle = Math.floor((now - t0) / 3200);
+      if (!openTutorial.sim || openTutorial.sim.cycle !== cycle) {
+        const d = Math.hypot(target.x - center.x, target.y - center.y), k = glideKickFor(1, cfg);
+        openTutorial.sim = { cycle, x: center.x, y: center.y, vx: (target.x - center.x) / d * k, vy: (target.y - center.y) / d * k, at: ts };
+      }
+      const s = openTutorial.sim;
+      const goal = { x: center.x + slide.x * gain, y: center.y + slide.y * gain };
+      Object.assign(s, glideStep(s, goal, ts - s.at, 1, cfg)); s.at = ts;
+      const finger = { x: 200 + slide.x * 0.6, y: 195 + slide.y * 0.6 };
+      g.fillStyle = "rgba(255,255,255,0.35)"; g.beginPath(); g.arc(finger.x, finger.y, 9, 0, Math.PI * 2); g.fill();
+      const on = Math.hypot(s.x - target.x, s.y - target.y) < 16;
+      g.strokeStyle = on ? "rgba(120,255,140,1)" : "rgba(255,210,60,0.95)"; g.lineWidth = 3;
+      g.beginPath(); g.arc(s.x, s.y, 8, 0, Math.PI * 2); g.stroke();
+      label = on ? "3. עכשיו! שחרר" : ts < 250 ? "2. החלק לכיוון המטרה" : "הנקודה עוברת את המטרה וחוזרת…";
+    }
+    g.fillStyle = "white"; g.font = "bold 15px -apple-system, sans-serif"; g.textAlign = "center"; g.direction = "rtl";
+    g.fillText(label, 140, 205);
+    requestAnimationFrame(loop);
+  };
+  openTutorial.sim = null;
+  requestAnimationFrame(loop);
+}
+$("btn-tutorial-ok").onclick = () => { $("tutorial").hidden = true; };
+$("btn-how-to-shoot").onclick = () => { localStorage.setItem(TRAIN_KEY, "0"); localStorage.removeItem(TUTORIAL_KEY); showFeedbackHome(); };
+function showFeedbackHome() { $("btn-how-to-shoot").textContent = "✓ ההסבר והאימון יופיעו במשחק הבא"; }
+
+/** A shot gone wrong (held too long): it breaks into four beams, one toward each side of the screen, at random points. */
+function misfire() {
+  if (!game.running) return;
+  const g = geometry(), from = shotOrigin(g);
+  const r = () => 0.1 + Math.random() * 0.8;
+  const ends = [{ x: g.dw * r(), y: 0 }, { x: g.dw, y: g.dh * r() }, { x: g.dw * r(), y: g.dh }, { x: 0, y: g.dh * r() }];
+  for (const to of ends) game.lasers?.fire(from, to, { power: 0.45, color: "255,110,50", hit: false });
+  play("timingFail");
+  play("shot");
+  world.gun?.fire(performance.now(), 0.6);
+  shake();
+}
+
 function shotOrigin(g) {
   if (world.gun?.visible) return world.gun.muzzleScreen(g.dw, g.dh);
   return { x: g.dw / 2, y: g.dh + 20 };
@@ -1810,7 +1924,7 @@ function syncMonsters(first) {
   if (spawned && !first) { play("teleport"); showFeedback("מפלצת חדשה הגיעה! חפש אותה", "info"); }
   const ms = bank.msToNext();
   const el = $("hud-monsters");
-  if (ms == null) el.textContent = alive ? "מפלצת מסתתרת בחדר" : "";
+  if (ms == null) el.textContent = alive ? "מפלצת בחדר: מצא אותה" : "";
   else {
     const sec = Math.ceil(ms / 1000);
     el.textContent = `מפלצת הבאה בעוד ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")} (הליכה מקרבת)`;

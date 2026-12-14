@@ -17,7 +17,7 @@ export const firebaseConfig = {
 //    different photos scored 0.51–0.89, different people at most 0.16.
 // =====================================================================
 // Shown on the home screen. Bump on every release players can notice (see CLAUDE.md).
-export const VERSION = 19;
+export const VERSION = 20;
 
 export const CONFIG = {
   // --- recognition ---
@@ -31,8 +31,8 @@ export const CONFIG = {
   voteFrames: 5,           // good-quality frames used for the median
   voteMin: 3,              // good frames needed before any tag (player or NPC)
   trackMemoryMs: 1500,     // keep a person's tag this long when they briefly disappear
-  npcMinFrames: 2,         // a person must be seen in this many frames before being tagged NPC
-  personMinScore: 0.35,    // YOLO confidence needed to count a person
+  npcMinFrames: 3,         // a person must be seen in this many frames before being tagged NPC
+  personMinScore: 0.45,    // YOLO confidence needed to count a person
   screenMinScore: 0.3,     // YOLO confidence needed to count a TV / laptop / phone
   screenOverlap: 0.6,      // a face/person this much inside a TV/laptop/phone box is ignored
   minRealScore: 0.35,      // anti-spoof: faces without a detected body must look real
@@ -133,7 +133,8 @@ export const CONFIG = {
     weakBelow: 0.60,        // below this power a hit does half damage (v19: 0.40 → 0.60, so the calm weak shot is not the best one)
     perfectFrom: 0.95,      // a "perfect" shot: bigger effect, same damage
     cancelZone: 0.08,       // sliding into the bottom 8% of the screen and lifting = cancel
-    tagTapMs: 200           // a quick tap on an NPC tag opens "is this a screen?" instead of shooting
+    tagTapMs: 200,          // a quick tap on an NPC tag opens "is this a screen?" instead of shooting
+    trainingShots: 15       // the first shots show the hidden aim point (yellow) so the player sees the swing
   },
 
   // --- AR world ---
@@ -179,10 +180,11 @@ export const CONFIG = {
     roomBehind: 0.2,          // meters of free space needed behind a monster (when depth is known)
     depthInFrontMargin: 0.25, depthInFrontMax: 0.15, // visible part: at most 15% may have a real surface in front
     minOnScreen: 0.6,         // a place is judged only while at least 60% of the thing would be on screen
-    hidden: { over: [0.3, 0.75], side: [0.3, 0.7], under: [0.15, 0.6], open: [0, 0.08] }, // allowed hidden share per pose
+    hidden: { over: [0.3, 0.75], side: [0.3, 0.7], under: [0.15, 0.6], open: [0, 0.08], beside: [0, 0.05] }, // allowed hidden share per pose
     blockedMax: 0.08,         // at most this share of a thing may be covered by something other than its own cover
+    besideGap: 0.12,        // meters between a furniture edge and a monster standing next to it (v20: monsters stand whole)
     structureMin: 0.8,        // the hidden part must be a clean block at the bottom (over) or one side (side)
-    allowWithoutDepth: { over: true, side: true, under: false, open: false },
+    allowWithoutDepth: { over: true, side: true, under: false, open: false, beside: true },
     noDepthFactor: 0.85       // confidence penalty when no depth scan confirms the place
   },
   scan: {
@@ -212,7 +214,7 @@ export const CONFIG = {
   lootMaxAgeMs: 6 * 3600000,
   lootRefreshMs: 20000,
   monsterMax: 1,            // one monster at a time
-  monsterGrantMs: 300000,   // the next one comes 5 minutes after the last one died
+  monsterGrantMs: 60000,    // the next one comes 1 minute after the last one died (v20; was 5 minutes)
   stepBonusMs: 1500,        // each step while walking brings the next one 1.5 s sooner
 
   // --- game / location ---

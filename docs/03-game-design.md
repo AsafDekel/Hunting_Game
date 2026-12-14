@@ -32,9 +32,9 @@ Phone held normally. One finger. Replaces the timing bar and the hand gesture.
 | Power `p` | rises linearly 0 → 1 while holding still | `shot.chargeMs` | 900 ms to full |
 | Lock | power locks when the finger has moved this far from where it went down | `shot.lockPx` | 14 px |
 | Dud | lifting below this power fires nothing (soft click) | `shot.minPower` | 0.15 |
-| Overheat | holding without sliding longer than this cancels the shot (fizzle), 0.6 s lockout | `shot.overheatMs` | 2500 ms |
+| Overheat | holding without sliding longer than this cancels the shot, 0.6 s lockout. Shown as a misfire: four beams, one to a random point on each side of the screen (v20) | `shot.overheatMs` | 2500 ms |
 | Aim window | after the slide starts you must lift within this time, or the shot is lost (no waiting for the swing to settle) | `shot.aimMs` | 1000 ms |
-| Aim point | hidden: nothing on screen shows it. Where the finger sends it = centre + gain(p) × finger travel, at most reach(p) from the centre | `shot.aimGainMin/Max`, `shot.reachMinPx/MaxPx` | gain 0.55 → 1.25; reach 60 → 320 px |
+| Aim point | hidden after `shot.trainingShots` (15) guided shots (v20: an explanation with a moving example opens in the first game; "איך יורים?" on the home screen repeats both); nothing on screen shows it then. Where the finger sends it = centre + gain(p) × finger travel, at most reach(p) from the centre | `shot.aimGainMin/Max`, `shot.reachMinPx/MaxPx` | gain 0.55 → 1.25; reach 60 → 320 px |
 | Swing | at the slide the hidden point gets a push along the slide (`shot.glideKick` × (0.5 + 0.5p) px/s) and swings around where the finger sends it (`shot.glideOmega` 10 rad/s, ≈ 0.6 s a swing); damping `glideDampMin + (glideDampMax − glideDampMin)(1 − p)²` | `shot.glideKick`, `shot.glideDampMin/Max` | 900 px/s; 0.03 → 0.35 |
 | Offset `o` | marker distance from centre ÷ half the screen width (0 = centre, 1 = screen edge) | — | — |
 | Spread radius | `shot.spreadBasePx + shot.spreadK × p × o × halfWidth`; the bullet lands at a random point inside this circle around the marker | `shot.spreadBasePx`, `shot.spreadK` | 6 px, 0.12 |

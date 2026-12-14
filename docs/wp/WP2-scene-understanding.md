@@ -255,3 +255,14 @@ which YOLO cannot name), `on` pose (standing on a bed/table top).
 
 Measured in simulation (desktop CPU, single thread): depth scan ≈ 2.5–3 s per frame in the browser; YOLO-seg ≈ 0.65 s.
 The owner's iPhone numbers come from `probe.html` → `docs/device-reports/`.
+
+## Changed in version 20 (owner, 14 Dec): monsters stand whole
+
+"It looks ridiculous that it is cut in half and sometimes in the middle of furniture." All furniture kinds now use
+only the `beside` pose (`scene-model.js` `_candidates`): on the floor just outside the furniture's left or right edge,
+`spot.besideGap` (0.12 m) away, level with its front (from `near` to `near + 0.6 × depth`). Allowed hidden share
+0–5% (`spot.hidden.beside`), no other silhouette in front, depth optional (`allowWithoutDepth.beside`). Open floor
+confirmed by a depth scan is also allowed (`allowOpen`). The over/side/under code stays but no furniture uses it.
+Monster timer 1 minute (`monsterGrantMs`), and a 👾 button grants a monster now (`MonsterBank.grantNow`).
+Person hit zone narrowed (`hitZone` in `app.js`), `personMinScore` 0.45, `npcMinFrames` 3; the lock beep sounds only
+on a shootable target.

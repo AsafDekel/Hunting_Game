@@ -79,6 +79,9 @@ async def main():
         # overheat: hold 3 s without moving → cancelled, nothing fired
         st = await page.evaluate("async () => { await sleep(600); ptr('pointerdown', 200, 600); await sleep(3000); const s = window.__ft.game.shot.state; ptr('pointerup', 200, 600); return s; }")
         if st != "idle": problems.append(f"no overheat after 3 s (state {st})")
+        beams = await page.evaluate("window.__ft.game.lasers.list.length")
+        print("beams after a held-too-long shot:", beams)
+        if beams < 4: problems.append(f"misfire did not split into 4 beams ({beams})")
         if await page.evaluate("window.__ft.game.shotsFired || 0") != fired: problems.append("overheat still fired")
         # slide off the bottom = cancel
         await page.evaluate("async () => { await sleep(800); ptr('pointerdown', 200, 600); await sleep(500); ptr('pointermove', 200, 840); ptr('pointerup', 200, 840); }")

@@ -6,12 +6,14 @@ import { sampleMask, maskBoxNow } from "./view.js";
 import { topContour, sideContour, flatRuns, coverage, judge, depthAgrees } from "./placement.js";
 
 // Furniture the camera can name. depth: how deep it is (m), typH: usual height, hide: monsters may hide behind it.
+// v20 (owner, 14 Dec): monsters stand WHOLE next to furniture ("beside"), never half behind it. The older
+// hiding poses (over / side / under) stay in the code but no furniture uses them.
 export const FURNITURE = {
-  couch: { depth: 0.9, typH: 0.85, hide: true, poses: ["over", "side"] },
-  chair: { depth: 0.5, typH: 0.9, hide: true, poses: ["side", "over"] },
-  "dining table": { depth: 0.9, typH: 0.75, hide: true, poses: ["over", "side", "under"] },
-  bed: { depth: 1.9, typH: 0.55, hide: false, poses: [] },        // seen from above: nothing can hide "behind" it
-  "potted plant": { depth: 0.4, typH: 0.8, hide: false, poses: [] } // too thin and irregular
+  couch: { depth: 0.9, typH: 0.85, hide: true, poses: ["beside"] },
+  chair: { depth: 0.5, typH: 0.9, hide: true, poses: ["beside"] },
+  "dining table": { depth: 0.9, typH: 0.75, hide: true, poses: ["beside"] },
+  bed: { depth: 1.9, typH: 0.55, hide: true, poses: ["beside"] },
+  "potted plant": { depth: 0.4, typH: 0.8, hide: true, poses: ["beside"] }
 };
 
 const ROWS = 9, COLS = 7;
@@ -252,6 +254,21 @@ export class SceneModel {
         for (const run of runs) {
           const e = dirAt(run.value + (side > 0 ? 1 : 0), run.mid + 0.5);
           for (const d of ranges(dMin)) out.push({ pose: "side", side, h: horiz(e), dist: d, group: `side${side}` });
+        }
+      }
+    }
+    if (a.kind.poses.includes("beside")) {
+      // standing on the floor just outside the furniture's left or right edge, about level with its front
+      for (const side of [-1, 1]) {
+        const runs = flatRuns(sideContour(m, side), 1, 2).sort((p, q) => (q.end - q.start) - (p.end - p.start)).slice(0, 1);
+        for (const run of runs) {
+          const e = horiz(dirAt(run.value + (side > 0 ? 1 : 0), run.mid + 0.5));
+          const right = new THREE.Vector3(-e.z, 0, e.x);
+          for (let d = a.near + thing.radius * 0.5; d <= a.near + a.kind.depth * 0.6; d += c.searchStep) {
+            const off = Math.atan2(thing.radius + c.besideGap, Math.max(0.5, d));
+            const h = e.clone().addScaledVector(right, side * Math.tan(off)).normalize();
+            out.push({ pose: "beside", side, h, dist: Math.max(d, this.cfg.monsterMinDist * 0.6), group: `beside${side}` });
+          }
         }
       }
     }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""WP1/WP2: a synthetic sofa is fed to the scene model; a monster must appear behind it, cut exactly by the sofa's
-silhouette (transparent pixels there, so the real video shows), and nothing may be repainted. Run from the repo root."""
+"""WP1/WP2 (v20): a synthetic chair is fed to the scene model; a monster must appear WHOLE beside it (not cut, not
+inside it), and nothing may be repainted. SETUP is shared by the other browser tests. Run from the repo root."""
 import asyncio, base64, io, sys
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from smoke import ROOT, OUT, PORT, serve, fake_camera, chrome  # noqa: E402
@@ -9,8 +9,8 @@ SETUP = """async () => {
   const R = await import('/tools/test/unit/_room.mjs');
   const ft = window.__ft, w = ft.world;
   const view = w.view();
-  const sofa = R.box({ dist: 2.6, w: 2.2, h: 0.85, d: 0.9 });
-  const s = R.silhouette(view, [sofa], 'couch', 0.85);
+  const sofa = R.box({ x: -0.25, dist: 3.0, w: 0.6, h: 0.9, d: 0.5 });   // a chair, a little left of the centre
+  const s = R.silhouette(view, [sofa], 'chair', 0.85);
   for (let i = 0; i < 3; i++) ft.sceneModel.ingest({ furniture: [s] }, view, performance.now());
   // keep "seeing" the sofa, like the detector would on a real one
   setInterval(() => ft.sceneModel.ingest({ furniture: [s] }, view, performance.now()), 500);
@@ -30,16 +30,16 @@ PIXELS = """() => {
   const g = tmp.getContext('2d'), k = c.width / innerWidth;
   const view = w.view();
   const alphaAt = (x, y) => g.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data[3];
-  // sample the monster's screen rectangle: inside the sofa silhouette vs above it
+  // sample the monster's screen rectangle: how much of it falls on the chair's silhouette, how much is drawn
   const p0 = view.project(m.group.position), p1 = view.project(m.group.position.clone().setY(m.spec.topY));
   let inSofa = 0, inSofaDrawn = 0, above = 0, aboveDrawn = 0;
-  for (let y = p1.y; y <= p0.y; y += 3) for (let x = p0.x - 25; x <= p0.x + 25; x += 3) {
+  for (let y = p1.y; y <= p0.y; y += 3) for (let x = p0.x - 20; x <= p0.x + 20; x += 3) {
     const gx = Math.floor((x - s.box.x) / s.box.w * s.mask.gw), gy = Math.floor((y - s.box.y) / s.box.h * s.mask.gh);
     const inside = gx >= 1 && gy >= 1 && gx < s.mask.gw - 1 && gy < s.mask.gh - 1 &&
       s.mask.data[gy * s.mask.gw + gx] > 128 && s.mask.data[(gy - 1) * s.mask.gw + gx] > 128 && s.mask.data[(gy + 1) * s.mask.gw + gx] > 128;
     const a = alphaAt(x, y);
     if (inside) { inSofa++; if (a > 20) inSofaDrawn++; }
-    else if (y < s.box.y - 4) { above++; if (a > 20) aboveDrawn++; }
+    else { above++; if (a > 20) aboveDrawn++; }
   }
   return { pose: m.spot.pose, dist: m.spot.dist, inSofa, inSofaDrawn, above, aboveDrawn, occludeCanvas: !!document.getElementById('occlude-canvas') };
 }"""
@@ -77,9 +77,10 @@ async def main():
         if not visible: problems.append("monster hidden although its sofa is still seen")
         if r.get("error"): problems.append(r["error"] + " " + str(r.get("refusal")))
         else:
-            if r["inSofa"] < 10: problems.append("monster barely overlaps the sofa")
-            elif r["inSofaDrawn"] / r["inSofa"] > 0.03: problems.append(f"monster drawn over the sofa: {r['inSofaDrawn']}/{r['inSofa']}")
-            if r["above"] < 10 or r["aboveDrawn"] / r["above"] < 0.3: problems.append("monster not visible above the sofa")
+            if r["pose"] != "beside": problems.append(f"pose {r['pose']} (want beside)")
+            total = r["inSofa"] + r["above"]
+            if r["inSofa"] > 0.05 * total: problems.append(f"monster overlaps the chair: {r['inSofa']}/{total}")
+            if r["above"] < 20 or r["aboveDrawn"] / r["above"] < 0.35: problems.append(f"monster not drawn whole: {r['aboveDrawn']}/{r['above']}")
             if r["occludeCanvas"]: problems.append("old repaint canvas still exists")
         await b.close()
     httpd.shutdown()

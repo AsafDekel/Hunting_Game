@@ -224,3 +224,13 @@ input[type="tel"] { width: 100%; padding: 14px 16px; border-radius: 12px; border
     rgba(var(--burn), var(--a0)) calc(var(--r) * (1 - var(--soft))),
     rgba(var(--burn), var(--a1)) var(--r)); }
 #screen-game.dead .darkness { display: none; }
+
+/* v20: a button that brings a new monster now (for the proof of concept) */
+.hud-left { display: flex; flex-direction: column; gap: 8px; }
+.spawn-btn { font-size: 22px; }
+
+/* shooting tutorial (v20) */
+.tutorial .modal-box { max-width: 340px; gap: 10px; text-align: right; }
+.tutorial h2 { text-align: center; font-size: 24px; }
+.game canvas.tutorial-demo { position: static; inset: auto; width: 280px; height: 210px; align-self: center; background: rgba(0,0,0,.35); border-radius: 14px; }
+.tutorial-steps { margin: 0; padding-right: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 15px; line-height: 1.4; }
