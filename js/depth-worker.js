@@ -1,6 +1,6 @@
 // Depth from one camera frame (Depth Anything V2 Small, 8-bit, input 252×448) in a background thread.
 // Output: relative inverse depth per pixel (bigger = nearer); js/scene/depth-fit.js turns it into meters.
-// Tries WebGPU first (much faster where it works), falls back to WASM.
+// WASM by default (on the owner's iPhone it was faster than WebGPU and uses less memory); WebGPU only if asked.
 let session = null, ort = null, provider = "wasm";
 const W = 252, H = 448;
 const MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
@@ -9,7 +9,7 @@ async function create(name, modelUrl, wasmPaths) {
   const mod = name === "webgpu" ? await import("../vendor/ort/ort.webgpu.min.mjs") : await import("../vendor/ort/ort.wasm.min.mjs");
   mod.env.wasm.wasmPaths = wasmPaths;
   mod.env.wasm.numThreads = 1;
-  const s = await mod.InferenceSession.create(modelUrl, { executionProviders: [name] });
+  const s = await mod.InferenceSession.create(modelUrl, { executionProviders: [name], enableCpuMemArena: false, enableMemPattern: false } /* lower peak memory */);
   // one real run: a WebGPU adapter that exists can still fail on first use
   await s.run({ [s.inputNames[0]]: new mod.Tensor("float32", new Float32Array(3 * W * H), [1, 3, H, W]) });
   return { mod, s };

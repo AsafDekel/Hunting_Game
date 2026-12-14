@@ -82,7 +82,11 @@ async function boot() {
     $("loading-text").textContent = "מתחבר לשרת…";
     fb.initFirebase();
     state.uid = await fb.waitForUser();
+    const crashedLoading = localStorage.getItem(LOADING_KEY);
+    localStorage.setItem(LOADING_KEY, "1");     // still set on the next open = the phone closed the page while loading
+    if (crashedLoading) debug.warn("the last load did not finish (the phone closed the page?)");
     await loadModels(step => { $("loading-text").textContent = `טוען ${step}…`; });
+    localStorage.removeItem(LOADING_KEY);
     $("loading-text").textContent = "טוען פרופיל…";
     state.me = await fb.findPlayerByAuth(state.uid);
     if (!state.me) {
@@ -772,6 +776,24 @@ const darkWanted = () => localStorage.getItem(DARK_KEY) !== "0"; // on unless th
 const sceneModel = new SceneModel(CONFIG);
 world.sceneModel = sceneModel;
 const depth = new DepthScanner(CONFIG);
+
+// --- crash guard. iPhone closes a page that uses too much memory ("Can't open this page"). A game that was
+// still marked as running when the page opens again ended that way; after scan.crashLimit such games the depth
+// model (the biggest one) is switched off on this phone, so the game keeps working without it.
+const RUN_KEY = "facetag:gameRunning", CRASH_KEY = "facetag:crashes", LOADING_KEY = "facetag:loading";
+(function noteCrash() {
+  if (localStorage.getItem(RUN_KEY)) {
+    localStorage.removeItem(RUN_KEY);
+    localStorage.setItem(CRASH_KEY, String(Number(localStorage.getItem(CRASH_KEY) || 0) + 1));
+  }
+  const crashes = Number(localStorage.getItem(CRASH_KEY) || 0);
+  if (crashes >= CONFIG.scan.crashLimit) depth.disabled = true;
+  debug.set("crashes", { games: crashes, depthOff: depth.disabled });
+})();
+const markRunning = on => on && game.running ? localStorage.setItem(RUN_KEY, "1") : localStorage.removeItem(RUN_KEY);
+// leaving the app (home button, other app) is not a crash: iPhone may close a page in the background
+document.addEventListener("visibilitychange", () => markRunning(document.visibilityState === "visible"));
+window.addEventListener("pagehide", () => markRunning(false));
 world.gunCanvas = $("gun-canvas");
 world.onEvent = (name, data) => {
   if (name === "growl") play("monsterGrowl", data.pan);
@@ -824,6 +846,7 @@ async function startGame() {
     game.playersTimer = setTimeout(() => refreshCandidates(players), CONFIG.playersDebounceMs);
   });
   game.running = true;
+  markRunning(true);
   game.startedAt = Date.now();
   game.bullets = new Bullets();
   loadProgress();
@@ -843,6 +866,7 @@ async function startGame() {
 
 function exitGame() {
   game.running = false;
+  markRunning(false);
   game.shot?.destroy();
   game.shot = null;
   clearInterval(game.refreshTimer);

@@ -64,7 +64,7 @@ self.onmessage = async e => {
     if (msg.type === "init") {
       ort.env.wasm.wasmPaths = msg.wasmPaths;
       ort.env.wasm.numThreads = 1;
-      session = await ort.InferenceSession.create(msg.modelUrl, { executionProviders: ["wasm"] });
+      session = await ort.InferenceSession.create(msg.modelUrl, { executionProviders: ["wasm"], enableCpuMemArena: false, enableMemPattern: false } /* lower peak memory: iPhone kills heavy tabs */);
       self.postMessage({ type: "ready" });
     } else if (msg.type === "run") {
       const rgba = msg.rgba, N = SIZE * SIZE;

@@ -65,6 +65,13 @@ If a work package is large, split it into releases that each leave the game bett
 
 ## 5. Debugging a phone you cannot see
 
+**Memory.** iPhone closes a page that uses too much memory; the browser then shows "Can't open this page" and the
+next open starts from scratch. Every ORT session is created with `enableCpuMemArena: false, enableMemPattern: false`.
+Crash guard (`app.js`, v17): `facetag:gameRunning` is set while a game runs and visible, cleared on exit, hide and
+`pagehide`; if it is still set when the page opens, the game ended in a crash (`facetag:crashes` +1), and from
+`scan.crashLimit` crashes the depth model is off on that phone. `facetag:loading` does the same for model loading
+(debug warning only). To give a phone depth back: remove `facetag:crashes` in its storage.
+
 - **Debug overlay** (WP0): open the game with `?debug=1`. Shows fps, detect rate, scan state, counts
   of anchors/mattes/spots, the reason the last placement was refused, and draws mattes and spots as outlines.
 - **Diagnostics button** in the debug overlay copies a JSON text to the clipboard (device, versions,

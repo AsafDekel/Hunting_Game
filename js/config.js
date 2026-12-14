@@ -17,7 +17,7 @@ export const firebaseConfig = {
 //    different photos scored 0.51–0.89, different people at most 0.16.
 // =====================================================================
 // Shown on the home screen. Bump on every release players can notice (see CLAUDE.md).
-export const VERSION = 16;
+export const VERSION = 17;
 
 export const CONFIG = {
   // --- recognition ---
@@ -180,6 +180,8 @@ export const CONFIG = {
   scan: {
     maxScans: 8,
     enabled: true,            // depth scans (Depth Anything V2 Small in a worker)
+    tryWebGPU: false,         // iPhone probe 14 Dec: depth on WASM 1.1 s, on WebGPU 1.9 s and more memory
+    crashLimit: 1,            // after this many game sessions that ended in a crash, depth is switched off on this phone
     minIntervalMs: 2000,      // at most one scan every 2 s
     steadyMs: 400,            // ...taken only when the phone has been steady this long
     steadyDegPerSec: 12,

@@ -29,7 +29,7 @@ export class DepthScanner {
           else if (m.type === "error") { if (m.id) { this._pending.get(m.id)?.(null); this._pending.delete(m.id); } else reject(new Error(m.error)); }
         };
         this.worker.onerror = e => reject(new Error(e.message || "depth worker failed"));
-        this.worker.postMessage({ type: "init", tryWebGPU: true, wasmPaths: new URL("../../vendor/ort/", import.meta.url).href,
+        this.worker.postMessage({ type: "init", tryWebGPU: this.cfg.scan.tryWebGPU, wasmPaths: new URL("../../vendor/ort/", import.meta.url).href,
           modelUrl: new URL("../../models/depth_anything_v2_vits_q8.onnx", import.meta.url).href });
       });
       this.ready = true;

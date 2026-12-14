@@ -9,7 +9,7 @@ self.onmessage = async e => {
     if (msg.type === "init") {
       ort.env.wasm.wasmPaths = msg.wasmPaths;
       ort.env.wasm.numThreads = 1;
-      session = await ort.InferenceSession.create(msg.modelUrl, { executionProviders: ["wasm"] });
+      session = await ort.InferenceSession.create(msg.modelUrl, { executionProviders: ["wasm"], enableCpuMemArena: false, enableMemPattern: false } /* lower peak memory: iPhone kills heavy tabs */);
       self.postMessage({ type: "ready" });
     } else if (msg.type === "run") {
       const out = await session.run({ [session.inputNames[0]]: new ort.Tensor("float32", msg.data, [1, 3, 112, 112]) });
