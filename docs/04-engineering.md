@@ -51,7 +51,7 @@ not on fixed sleeps, and must not assert on timing that depends on machine speed
 
 ## 4. Before pushing to `main` (definition of done)
 
-1. `node --check` passes on every changed `.js` file; the undefined-name lint passes (`tools/lint/eslint.config.mjs`, command inside); unit tests pass.
+1. `node --check` passes on every changed `.js` file; the lint passes (undefined JS names, broken CSS: command in `tools/lint/eslint.config.mjs`); unit tests pass.
 2. The simulation tests of the work package pass, and you looked at their screenshots.
 3. The acceptance list of the work package is checked item by item. Anything not verified is listed as such.
 4. No new `console.error` in a 2-minute simulated game.
