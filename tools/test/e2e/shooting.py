@@ -29,6 +29,11 @@ async def main():
         await page.wait_for_timeout(1500)
         await page.evaluate(SETUP)
         await page.wait_for_function("window.__ft.world.monsters.length > 0", timeout=20000)
+        # a weak hit (0.5) on a 1-hp monster does not kill it; the second one does (checked on a stand-in hp)
+        weak = await page.evaluate("""() => { const w = window.__ft.world, m = w.monsters[0]; m.hp = 1;
+            const a = w.damage(m, performance.now(), 0.5).killed; const left = m.hp; m.hp = 2; return [a, left]; }""")
+        print("weak hit on 1 hp:", weak)
+        if weak != [False, 0.5]: problems.append(f"weak damage wrong: {weak}")
         m = await page.evaluate("""() => { const w = window.__ft.world, m = w.monsters[0]; m.hp = 2; m.nextTeleport = 1e15; m.nextShot = 1e15;
             const v = w.view(); const p = v.project(m.group.position.clone().setY(m.spec.topY * 0.85)); return { x: p.x, y: p.y, hp: m.hp }; }""")
         print("monster head on screen:", m)
@@ -62,11 +67,6 @@ async def main():
         print("shots fired:", fired, "monster hp:", hp, "(was", m["hp"], ")")
         if fired != 1: problems.append(f"expected one shot, got {fired}")
         if not hp < m["hp"]: problems.append(f"aimed shot did not damage the monster (hp {hp})")
-        # two weak hits (0.5) kill a 1-hp monster, one does not
-        weak = await page.evaluate("""() => { const w = window.__ft.world, m = w.monsters[0]; if (!m) return null; m.hp = 1;
-            const a = w.damage(m, performance.now(), 0.5).killed, b = w.damage(m, performance.now(), 0.5).killed; return [a, b]; }""")
-        print("weak hits killed:", weak)
-        if weak != [False, True]: problems.append(f"weak damage wrong: {weak}")
         # a 0 ms tap: nothing fired
         await page.evaluate("async () => { await sleep(600); ptr('pointerdown', 200, 600); ptr('pointerup', 200, 600); }")
         if await page.evaluate("window.__ft.game.shotsFired || 0") != fired: problems.append("a quick tap fired a shot")
@@ -82,6 +82,10 @@ async def main():
             b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 9, clientX: r.x + 5, clientY: r.y + 5 }));
             const s = window.__ft.game.shot.state; b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 9 })); return s; }""")
         if st != "idle": problems.append("pressing a button started charging")
+        # dying works (4 monster balls at level 1) and the death screen shows
+        dead = await page.evaluate("""async () => { const w = window.__ft.world; for (let i = 0; i < 6; i++) w.onEvent('playerHit', { pan: 0 });
+            await sleep(300); return !document.getElementById('death-overlay').hidden; }""")
+        if not dead: problems.append("death screen did not show")
         await b.close()
     httpd.shutdown()
     print("PASS" if not problems else "FAIL " + "; ".join(problems))

@@ -1472,7 +1472,6 @@ function die(source) {
   localStorage.setItem(deadKey(), String(until));
   fb.setDownUntil(state.pid, until).catch(e => console.warn(e));
   game.hp = 0;
-  endTiming();
   if (!game.running) return;
   renderHealth();
   world.attacks = false;
