@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- Test only: creates a registered player in the Firebase stub (localStorage), then sets window.DONE.
+     Open through the test server with the stub routed in place of vendor/firebase.bundle.js. -->
+<script type="module">
+import { encode } from "../../js/signature.js";
+import { CONFIG } from "../../js/config.js";
+const v = () => { const a = new Float32Array(512); for (let i = 0; i < 512; i++) a[i] = Math.random() - 0.5; return encode(a); };
+const pid = "p_test", uid = "utest";
+const many = n => Array.from({ length: n }, v);
+localStorage.setItem("stubuid", uid);
+localStorage.setItem("stubdb", JSON.stringify({
+  players: { [pid]: { name: "בודק", authUid: uid, available: true, signatureEnrolled: many(3), signatureAssisted: many(CONFIG.assistSamples),
+                      signatureRecent: [], signatureAge: 40, signatureModel: CONFIG.signatureModel } },
+  hits: {}, loot: {}
+}));
+localStorage.setItem("facetag:lastFaceCheck:" + pid, String(Date.now())); // skip the periodic face check
+localStorage.setItem("facetag:floorHeight", "1.35");                      // skip floor calibration
+window.DONE = true;
+</script>

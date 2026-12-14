@@ -1,0 +1,109 @@
+# WP3 — Shooting: charge and swipe
+
+**Owner's request:** replace the hand-gesture gun. He offered two options; this package implements
+**option A**: hold the phone normally, press the screen to charge the shot's power, then — without
+lifting — mark the shot's path, "so power is tied to direction: too much power with too extreme a
+direction misses, too little power takes a bit off the damage".
+
+**Depends on:** WP0. **Release:** one version. Numbers: `03-game-design.md` §2 (authoritative).
+
+## 1. What the player does and sees
+
+| Moment | Player | Screen | Sound |
+|---|---|---|---|
+| Idle | — | small dot at the centre; pistol at the bottom | — |
+| Press | finger down on the view | a ring around the centre dot fills with power; the pistol's glow grows | rising hum |
+| Full | still holding | ring full, pulsing | hum holds |
+| Slide | finger moves ≥ 14 px | power locks (ring freezes). An **aim marker** leaves the centre, moving 1.8× the finger's travel. A **spread circle** around the marker shows how accurate this shot is. A curved streak joins the muzzle to the marker. Marker and circle are green on a target that can be hit, red on one that cannot, white on nothing | soft tick on lock |
+| Lift | finger up | bullet flies from the muzzle to a random point inside the spread circle; recoil; impact | shot |
+| Dud | lift below 15% power | small "click", nothing fired | click |
+| Overheat | holding 2.5 s without sliding | ring bursts, 0.6 s lockout | fizzle |
+| Cancel | slide into the bottom 8% and lift | marker fades | — |
+
+The finger never has to cover the target: the marker is offset from the centre, not under the finger.
+Turning the phone still moves the world under the marker, so a player can also aim with the body and
+use the slide only for fine correction — both work.
+
+First three games: one hint line near the bottom, "החזק לטעינה · החלק לכיוון · שחרר לירי", until the player has fired 3 shots.
+
+## 2. Model (pure) — `js/game/shot.js`
+
+```js
+powerAt(heldMs, cfg)                         // 0..1
+aimPoint(center, downPt, nowPt, cfg, size)   // screen point, clamped 8 px inside the screen
+offsetOf(aim, center, size)                  // 0 at centre, 1 at half the screen width away
+spreadPx(power, offset, size, cfg)           // radius in px
+impactPoint(aim, spread, rnd)                // uniform in the disc; rnd is injected (tests pass a fixed one)
+damageFor(power, cfg)                        // 0.5 | 1.0
+quality(power, cfg)                          // "dud" | "weak" | "normal" | "perfect"
+```
+
+No DOM, no `Date.now()`, no `Math.random()` inside (inject `rnd`).
+
+## 3. Input state machine — `js/game/shot-input.js`
+
+States: `idle → charging → aiming → (fire | cancel) → cooldown → idle`.
+
+- Listen on `#screen-game` for `pointerdown/move/up/cancel`; track one pointer id; ignore others.
+- Do not start when: the event target is a button or inside `.hud`, `#floor-calib` is open, the player is dead,
+  a modal is open, or the cooldown is running.
+- **Tag taps keep working:** today a tap on a person's tag marks it as a screen (`tagAt` + the canvas click handler in `app.js`).
+  Rule: a press that ends within 200 ms, moved < 14 px, and started on a tag is a tag tap, not a shot.
+- `charging → aiming` when travel ≥ `shot.lockPx`. Power is frozen at that instant.
+- In `aiming`, fire on `pointerup`, or automatically when `shot.aimMs` passes.
+- `pointercancel` (system gesture, call) → cancel silently.
+- The module emits `onFire({ aim, power })`, `onDud()`, `onOverheat()` and exposes its state for drawing. It does not resolve hits.
+
+## 4. Wiring in `app.js`
+
+- **Fire:** `spread = spreadPx(...)`, `hit = impactPoint(aim, spread, Math.random)`,
+  `target = targetUnderCrosshair(hit)`, bullet from `shotOrigin(g)` to `hit`
+  (`shootBullet` exists), and on arrival `resolveShot(target, { damage, power })`.
+- **`resolveShot` takes damage:**
+  - monsters: `World3D.damage(m, now, dmg)` subtracts `dmg` (today it subtracts 1);
+  - players: `game.wounds[id] = { damage, lastHit }` accumulates; kill when `damage ≥ CONFIG.hitsToKill`;
+    record `player-wound` with a `damage` field; the victim's phone applies
+    `max(1, round(ceil(maxHp / 2) × damage))` in `onHit`;
+  - NPCs and energy balls: any hit counts.
+- **Drawing** (on `#game-canvas`, in `renderLoop`): charge ring, marker, spread circle, streak. Keep it cheap (a few arcs).
+- **Pistol:** `ViewGun.setCharge` takes 0..1 instead of a boolean; add `ViewGun.setAim(nx, ny)` that turns the
+  pistol a few degrees toward the marker (max 12° yaw, 8° pitch). `ViewGun.muzzleScreen` already gives the bullet's start.
+- The pistol view is now always on (also in the no-gyro fallback).
+
+## 5. Remove
+
+- Timing bar: `#timing` markup and CSS, `timing`, `markerPos`, `endTiming`, the two-tap logic in `onFire`,
+  `timingZoneWidth`, `timingSweepMs`, `timingTimeoutMs`.
+- Fire button `#btn-fire`, `#crosshair`, the aim-mode chip `#btn-aim-mode` and `facetag:aimMode`.
+- Hand gesture: `js/hand.js`, `vendor/mphands/` (24 MB), and in `app.js`: `startHandMode`, `handActive`,
+  `handBoxPx`, `dropOwnArm`, `beamFrom`, `traceBeam`, `lockedTarget`, `drawHandAim`, `fireHand`; all `hand*`,
+  `thumb*`, `aim*`, `recoilDeg` keys in `config.js` that nothing else reads (grep each).
+- Bump `CACHE` in `sw.js` (vendor changed). First load gets about 24 MB lighter.
+
+## 6. Tests
+
+Unit (`shot.js`): power is 0 at 0 ms, 1 at `chargeMs`, clamped after; spread equals the worked examples
+in `03-game-design.md` §2 (6, 40, 23, 74 px on a 390-wide screen, ±1); `impactPoint` stays inside the disc for
+1,000 fixed-seed draws; damage 0.5 below 0.40 and 1.0 at or above; quality boundaries.
+
+Simulation (Playwright mouse = pointer): press 1 s, slide 40 px, release → exactly one bullet, `onFire` power 1;
+press 100 ms and release → dud, no bullet; hold 3 s → overheat, then a press within 0.6 s does nothing;
+slide to the bottom edge and release → no bullet; two weak hits on a 1-hp monster kill it, one does not;
+a quick tap on a person's tag still opens the "is this a screen" flow; pressing a HUD button never charges.
+
+## 7. Acceptance
+
+- [ ] Tests pass; screenshots of ring, marker and spread circle reviewed.
+- [ ] No reference to the removed modules remains (`grep -rn "hand\.js\|mphands\|timing" js index.html style.css sw.js`).
+- [ ] With `?debug=1` the overlay shows live `power`, `offset`, `spreadPx` (the owner will tune by feel).
+- [ ] Owner check: can he hit a monster within his first five shots? Does full power at the screen edge
+      usually miss, and a centred shot always hit? His words decide the tuning of `chargeMs`, `aimGain`, `spreadK`.
+
+## 8. Option B ("pizza tray") — parked, with reasons
+
+Holding the phone flat and swiping toward the target is eye-catching, but in this app:
+the camera then faces the floor, so the game cannot see or identify the person being shot (no proof of a
+hit on a player or NPC); the world has rotation only, so a remembered target direction drifts the moment
+the player steps; and switching the phone between "look" and "tray" every shot breaks play.
+It could work later for **monsters only** as a special weapon (a "mortar": the monster's last seen direction
+and distance are known; swipe direction is compared with it using the compass heading). Do not build it in this package.
