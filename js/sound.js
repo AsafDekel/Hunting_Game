@@ -258,6 +258,26 @@ const SOUNDS = {
   },
   done() {
     [660, 880, 1320].forEach((f, i) => tone({ f, at: i * 0.11, r: 0.3, vol: 0.14, wet: 0.5 }));
+  },
+  /** Level up: rising fanfare with a shimmer. */
+  levelUp() {
+    [523, 659, 784, 1047].forEach((f, i) => tone({ f, type: "triangle", at: i * 0.1, r: 0.35, vol: 0.16, wet: 0.6 }));
+    [1047, 1319, 1568].forEach(f => tone({ f, type: "triangle", at: 0.42, a: 0.02, h: 0.3, r: 0.8, vol: 0.09, wet: 0.8 }));
+    noise({ type: "highpass", f: 6000, at: 0.42, a: 0.05, h: 0.2, r: 0.6, vol: 0.05, wet: 0.8 });
+  },
+  /** Shield goes up: low swell and a bright ring. */
+  shieldUp() {
+    tone({ f: 160, f2: 420, type: "sawtooth", a: 0.05, h: 0.2, r: 0.4, vol: 0.06, wet: 0.5 });
+    tone({ f: 1400, at: 0.2, r: 1.0, vol: 0.1, wet: 0.9 });
+    tone({ f: 2100, at: 0.24, r: 0.8, vol: 0.05, wet: 0.9 });
+  },
+  /** Something hit the shield. */
+  shieldPing() {
+    tone({ f: 2400, r: 0.35, vol: 0.12, wet: 0.8 });
+    tone({ f: 3100, at: 0.02, r: 0.25, vol: 0.06, wet: 0.8 });
+  },
+  shieldDown() {
+    tone({ f: 900, f2: 300, type: "triangle", r: 0.4, vol: 0.08, wet: 0.5 });
   }
 };
 

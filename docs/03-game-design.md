@@ -85,7 +85,7 @@ silhouette of a surface seen from above (the "monster inside the bed" bug).
 |---|---|---|
 | Max health | from level, §5 | 4 at level 1 |
 | Monster ball hit | — | 1 |
-| Hit by a player | `ceil(maxHp / 2)` — two player hits always kill a full-health player, at any level | replaces `playerHitDamage` (WP5) |
+| Hit by a player | `ceil(maxHp / 2)` — two player hits always kill a full-health player, at any level | `pvpDamage` in `js/game/progression.js` |
 | Healing | `regenMs` | +1 per 30 s without damage |
 | Dead time | `deadMs` | 30 s: cannot shoot, cannot be hit, cannot cast |
 | Points stolen on death | `stealPoints` | up to 5, never below 0 |
@@ -116,7 +116,7 @@ XP is never lost on death.
 | 20 | 2,445 | 16,890 | 10 | 40 |
 | 30 (cap) | — | 51,670 | 10 | 40 |
 
-- `maxHp(L) = min(10, 4 + floor((L − 1) / 2))`  (keys **(new)** `hp.base` 4, `hp.everyLevels` 2, `hp.max` 10; replaces `playerHp`)
+- `maxHp(L) = min(10, 4 + floor((L − 1) / 2))`  (keys **(new)** `hp.base` 4, `hp.everyLevels` 2, `hp.max` 10)
 - `maxMana(L) = 0 for L = 1, else min(40, 10 + 2 × (L − 2))`
 - Expected pace: a first 20-minute session (about 4 monsters, 6 NPCs, a few balls) gives ≈ 70 XP → level 3.
   At that pace (about 200 XP per hour) level 10 takes roughly 12 hours of play without player kills.

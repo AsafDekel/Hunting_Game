@@ -113,7 +113,7 @@ and distance are known; swipe direction is compared with it using the compass he
 - `js/game/shot.js` (pure math) and `js/game/shot-input.js` (pointer state machine on `#screen-game`), wired in
   `app.js` (`startShotInput`, `shotFired`, `drawShotUI`). `CONFIG.shot` holds every number.
 - Damage plumbing: `resolveShot(target, {damage})`, `world.damage(m, now, amount)`, player wounds add up
-  (`game.wounds[id].damage`), the hit record carries `damage`, the victim loses `max(1, round(playerHitDamage × damage))` until WP5.
+  (`game.wounds[id].damage`), the hit record carries `damage`, the victim loses `pvpDamage(myMaxHp, damage)` (WP5).
 - Removed: `js/hand.js`, `vendor/mphands/`, the timing bar, fire button, crosshair element, aim-mode chip and their config keys. `CACHE` is `facetag-assets-v14`.
 - The sound named `timingFail` is reused for overheat (only its name mentions timing).
 - Tests: `tools/test/unit/shot.test.mjs` (7 tests: power, spread examples, disc, boundaries, input state machine);

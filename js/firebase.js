@@ -9,7 +9,8 @@ import { encode, decode } from "./signature.js";
 // Firestore layout:
 //   players/{pid}: pid = "p_" + SHA-256(phone) — the account survives clearing the browser.
 //                  authUid (the Firebase sign-in that currently owns it), name, available,
-//                  signature*, lat, lon, accuracy, locationAt, phoneLast4
+//                  signature*, lat, lon, accuracy, locationAt, phoneLast4, downUntil, shieldUntil (ms),
+//                  xp (only grows, at most +500 per write: firestore.rules), level (shown to others)
 //                  Older accounts were keyed by the sign-in uid; they get migratedTo = new pid.
 //   hits/{id}:     shooterId, shooterName, targetId, targetName, kind, points, seen, createdAt, at (ms)
 //                  kinds: player-wound, player-kill (steal: true = takes up to 5 points from the victim),
@@ -49,6 +50,9 @@ function playerFromDoc(id, d) {
     available: d.available !== false,
     lat: typeof d.lat === "number" ? d.lat : null,
     downUntil: typeof d.downUntil === "number" ? d.downUntil : 0,
+    shieldUntil: typeof d.shieldUntil === "number" ? d.shieldUntil : 0,
+    xp: Number.isInteger(d.xp) ? d.xp : 0,
+    level: Number.isInteger(d.level) ? d.level : 1,
     lon: typeof d.lon === "number" ? d.lon : null,
     signature: {
       enrolled: (d.signatureEnrolled || []).map(decode).filter(Boolean),
@@ -114,6 +118,23 @@ export async function setAvailable(uid, available) {
 /** After dying: nobody can hit this player until then (ms since 1970). */
 export async function setDownUntil(pid, until) {
   await setDoc(doc(db, "players", pid), { downUntil: until }, { merge: true });
+}
+
+/** Invulnerable until then (ms since 1970); other phones read it to refuse hits. */
+export async function setShieldUntil(pid, until) {
+  await setDoc(doc(db, "players", pid), { shieldUntil: until }, { merge: true });
+}
+
+/** Absolute XP and level (each phone is the only writer of its own XP). */
+export async function saveProgress(pid, xp, level) {
+  await setDoc(doc(db, "players", pid), { xp, level }, { merge: true });
+}
+
+/** Calls cb(players) whenever any player document changes (shields and deaths show within a second). */
+export function listenPlayers(cb) {
+  return onSnapshot(collection(db, "players"), snap => {
+    cb(snap.docs.map(s => playerFromDoc(s.id, s.data())).filter(Boolean));
+  }, err => console.warn("players listener", err));
 }
 
 export async function updateLocation(uid, pos) {

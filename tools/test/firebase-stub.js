@@ -20,6 +20,6 @@ export async function updateDoc(r, data) { write(r, data, true); }
 export async function addDoc(c, data) { const id = "h" + Math.random().toString(36).slice(2, 8); write({ name: c.name, id }, data, false); return { id }; }
 export const query = (c, ...w) => ({ name: c.name, where: w });
 export const where = (f, op, v) => ({ f, v });
-export function onSnapshot(q, cb) { const seen = new Set(); const run = () => { const docs = Object.entries(load()[q.name]).filter(([, d]) => q.where.every(w => d[w.f] === w.v)); const ch = docs.filter(([id]) => !seen.has(id)).map(([id, d]) => ({ type: "added", doc: { id, data: () => d } })); docs.forEach(([id]) => seen.add(id)); cb({ docChanges: () => ch }); }; snapListeners.push(run); setTimeout(run, 0); return () => {}; }
+export function onSnapshot(q, cb) { const seen = new Set(); const run = () => { const docs = Object.entries(load()[q.name]).filter(([, d]) => (q.where || []).every(w => d[w.f] === w.v)); const ch = docs.filter(([id]) => !seen.has(id)).map(([id, d]) => ({ type: "added", doc: { id, data: () => d } })); docs.forEach(([id]) => seen.add(id)); cb({ docChanges: () => ch, docs: docs.map(([id, d]) => ({ id, data: () => d })) }); }; snapListeners.push(run); setTimeout(run, 0); return () => {}; }
 export const serverTimestamp = () => "TS";
 export const Timestamp = { fromMillis: m => m };

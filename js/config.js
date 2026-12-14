@@ -17,7 +17,7 @@ export const firebaseConfig = {
 //    different photos scored 0.51–0.89, different people at most 0.16.
 // =====================================================================
 // Shown on the home screen. Bump on every release players can notice (see CLAUDE.md).
-export const VERSION = 14;
+export const VERSION = 15;
 
 export const CONFIG = {
   // --- recognition ---
@@ -82,6 +82,20 @@ export const CONFIG = {
 
   attemptCooldownMs: 500,  // minimum time between two shots
   // --- shooting: press to charge, slide to aim, lift to fire (docs/03-game-design.md §2)
+  // --- levels, health, mana, spells (docs/03-game-design.md §5–6)
+  hp: { base: 4, everyLevels: 2, max: 10 },        // max health = base + 1 every 2 levels, up to max
+  xp: {
+    base: 15, exponent: 1.7, step: 5,             // XP to next level = step × round(base × L^exponent / step)
+    maxLevel: 30,
+    sameVictimPerDay: 3,                          // only this many kills of the same player a day give XP
+    award: { monster: 10, lootMonster: 15, npc: 4, playerWound: 5, playerKill: 30, orb: 1 },
+    saveEveryMs: 10000                            // XP is written to the server at most this often
+  },
+  mana: { base: 10, perLevel: 2, max: 40, regenMs: 5000 }, // 0 at level 1; +1 mana every regenMs, also while closed
+  spells: {
+    invulnerable: { level: 2, cost: 10, durationMs: 6000, cooldownMs: 45000 }
+  },
+  playersDebounceMs: 500,                          // the live player list is rebuilt at most this often
   shot: {
     chargeMs: 900,          // holding still this long = full power
     lockPx: 14,             // the finger moved this far: power is locked, aiming starts
@@ -166,8 +180,6 @@ export const CONFIG = {
   },
   props: { max: 4 },        // plants, mushrooms, crystals: only on floor a depth scan confirmed
   walk: { steps: 2, windowMs: 3000 }, // this many steps within this time = the player moved: the scene starts over
-  playerHp: 4,                      // monster hit = 1, player hit = 2
-  playerHitDamage: 2,
   regenMs: 30000,                   // +1 health after this long without damage
   deadMs: 30000,                    // after dying: can't shoot and can't be hit
   stealPoints: 5,

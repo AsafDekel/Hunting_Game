@@ -85,6 +85,12 @@
       </label>
     </div>
 
+    <div class="card level-card">
+      <div class="lv-row"><b id="home-level">רמה 1</b><span id="home-xp-text" class="muted mono" dir="ltr"></span></div>
+      <div class="xpbar big"><i id="home-xp"></i></div>
+      <p id="home-next" class="muted small-text"></p>
+    </div>
+
     <div class="card">
       <h3>התוצאות שלי</h3>
       <div class="stats-row">
@@ -137,7 +143,7 @@
       <button id="btn-scores-back" class="secondary">חזרה</button>
     </div>
     <table class="scores">
-      <thead><tr><th>#</th><th>שחקן</th><th>נקודות</th><th>חיסולים</th><th>חוסל</th></tr></thead>
+      <thead><tr><th>#</th><th>שחקן</th><th>רמה</th><th>נקודות</th><th>חיסולים</th><th>חוסל</th></tr></thead>
       <tbody id="scores-body"></tbody>
     </table>
   </section>
@@ -149,7 +155,11 @@
     <canvas id="game-canvas"></canvas>
     <div id="game-flash" class="flash-layer"></div>
     <div id="hurt-layer" class="hurt-layer"></div>
-    <div id="hud-health" class="hud-health" aria-label="חיים"></div>
+    <div id="shield-layer" class="shield-layer"></div>
+    <div class="hud-bars">
+      <div id="hud-health" class="hud-health" aria-label="חיים"></div>
+      <div id="hud-mana" class="hud-mana" hidden aria-label="מאנה"><i></i><span></span></div>
+    </div>
     <div id="death-overlay" class="death-overlay" hidden>
       <div class="death-title">נהרגת!</div>
       <div id="death-count" class="death-count">30</div>
@@ -161,6 +171,7 @@
       <button id="btn-exit" class="icon" aria-label="יציאה">✕</button>
       <div class="stats" dir="rtl">
         <div id="hud-score">נקודות: 0</div>
+        <div class="hud-level"><b id="hud-lv">Lv 1</b><span class="xpbar"><i id="hud-xp"></i></span></div>
         <div id="hud-nearby" class="small-text"></div>
         <div id="hud-monsters" class="small-text"></div>
       </div>
@@ -168,6 +179,9 @@
     <div id="game-feedback" class="feedback" hidden></div>
     <div id="game-banner" class="banner" hidden dir="rtl"></div>
     <button id="btn-floor" class="icon floor-btn" aria-label="כיול רצפה">⌖</button>
+    <button id="btn-spell" class="spell-btn locked" type="button" aria-label="בלתי פגיע">
+      <span class="spell-ring"></span><span class="spell-icon">🛡️</span><span id="spell-text" class="spell-text">רמה 2</span>
+    </button>
     <div id="floor-calib" class="floor-calib" hidden dir="rtl">
       <p class="calib-title">כוון את הטלפון לרצפה והזז את העיגול הירוק עד שהוא <b>שוכב על הרצפה</b></p>
       <div class="seg">

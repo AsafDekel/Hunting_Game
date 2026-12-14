@@ -7,10 +7,10 @@ const ts = h => typeof h.at === "number" ? h.at
 
 export function scoreTable(hits, players, config) {
   const moved = new Map(players.filter(p => p.migratedTo).map(p => [p.id, p.migratedTo]));
-  const table = new Map(players.filter(p => !p.migratedTo).map(p => [p.id, { id: p.id, name: p.name, points: 0, kills: 0, deaths: 0 }]));
+  const table = new Map(players.filter(p => !p.migratedTo).map(p => [p.id, { id: p.id, name: p.name, level: p.level || 1, points: 0, kills: 0, deaths: 0 }]));
   const row = (id, name) => {
     id = moved.get(id) || id;
-    if (!table.has(id)) table.set(id, { id, name: name || "?", points: 0, kills: 0, deaths: 0 });
+    if (!table.has(id)) table.set(id, { id, name: name || "?", level: 1, points: 0, kills: 0, deaths: 0 });
     return table.get(id);
   };
   const steal = victim => {
