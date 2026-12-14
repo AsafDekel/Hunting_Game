@@ -130,3 +130,16 @@ Use the synthetic room and `__ft.injectScene` from WP0 (no models needed).
 
 Deciding **where** things may stand (WP2). Depth from a depth model (WP2 tier B) — but keep
 `MatteLayer` generic: WP2 adds a second kind of occluder (a depth mesh) to the same layer.
+
+## As built (version 13)
+
+- `js/render/matte-layer.js` (MatteLayer), `js/scene/view.js` (View: screen ↔ direction; `sampleMask`, `maskBoxNow`),
+  `js/scene/scene-model.js` (SceneModel owns anchors, person mattes, scans, spots). `World3D` calls
+  `matteLayer.sync(sceneModel.mattes(view, now))` every frame; rebuilding happens only when a mask version changes.
+- The shader uses a hard `discard` below 0.5 (no alpha-to-coverage); config key `matte.softEdge` was not added.
+- Furniture freshness differs from the plan: a matte is trusted while on screen if re-detected within
+  `scene.onScreenGraceMs` (4 s); off screen it does not age; it is dropped after `scene.dropAfterMs` (20 s) on screen.
+  A monster whose cover is not trusted is hidden, and leaves after `scene.spotLostMs` (3 s).
+- Walking: `walk.steps` (2) steps within `walk.windowMs` (3 s) → `sceneModel.invalidate()`.
+- Tests: `tools/test/unit/scene.test.mjs`, `tools/test/e2e/occlusion.py` (pixel test: 0 monster pixels drawn inside the
+  sofa silhouette; about half drawn above it).

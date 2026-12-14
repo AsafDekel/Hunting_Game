@@ -14,6 +14,8 @@
 
 import * as THREE from "../vendor/three.bundle.js";
 import { ViewGun } from "./viewgun.js";
+import { View } from "./scene/view.js";
+import { MatteLayer } from "./render/matte-layer.js";
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];
@@ -556,13 +558,13 @@ export class World3D {
     catcher.rotation.x = -Math.PI / 2;
     catcher.receiveShadow = true;
     scene.add(catcher);
-    this.anchors = [];
     this.orbs = [];
     this.attacks = false;
 
     this.root = new THREE.Group();
     scene.add(this.root);
     this.gun = new ViewGun(this.gunCanvas || document.createElement("canvas"));
+    this.matteLayer = new MatteLayer(scene);
     if (this._gunWanted) this.gun.visible = true;
     this.raycaster = new THREE.Raycaster();
     this._q = new THREE.Quaternion();
@@ -676,13 +678,16 @@ export class World3D {
     for (const m of this.monsters) this.root.remove(m.group);
     this.clusters = [];
     this.monsters = [];
-    this.anchors = [];
+    this.matteLayer.clear();
+    for (const p of this.props || []) this.root.remove(p.group);
+    this.props = [];
     for (const o of this.orbs) this.scene.remove(o.group);
     this.orbs = [];
 
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
     this.baseYaw = Math.atan2(fwd.x, -fwd.z);
-    const count = fallback ? 2 : this.cfg.worldClusters;
+    // Props are no longer scattered at start: they appear only on floor the depth scan confirmed (placeProp).
+    const count = fallback ? 2 : 0;
     const kinds = [...CLUSTERS].sort(() => Math.random() - 0.5);
     while (kinds.length < count) kinds.push(pick(CLUSTERS));
     kinds.slice(0, count).forEach((make, i) => {
@@ -732,19 +737,71 @@ export class World3D {
     return this.monsters.filter(m => !m.dying && !m.loot).length;
   }
 
-  /** Adds one monster: in front of the player for the first one, elsewhere (not where the last died) later. */
-  spawnMonster(first = false, loot = null) {
-    const spot = this._pickCover(first);
-    if (spot) { this._spawnMonster(spot.yaw, null, spot, loot); return; }
-    const viewYaw = this._currentYaw();
-    let yaw;
-    if (this.fallback) yaw = viewYaw + rand(-0.2, 0.2);
-    else if (first) yaw = viewYaw + rand(-0.3, 0.3);
-    else {
-      const avoid = this.lastKillYaw ?? viewYaw;
-      do { yaw = viewYaw + rand(-2.4, 2.4); } while (Math.abs(Math.atan2(Math.sin(yaw - avoid), Math.cos(yaw - avoid))) < 0.9);
+  /** The current camera as a View (for the scene model). */
+  view(q = null) {
+    return this._ready && this._w ? View.of(this.camera, this._w, this._h, q) : null;
+  }
+
+  /** Size of a monster kind: {height, botY, topY, radius, hover} (measured once per kind). */
+  thingSpec(kind) {
+    this._specs ||= {};
+    if (!this._specs[kind]) {
+      const m = MONSTERS[kind]();
+      const bb = new THREE.Box3().setFromObject(m.group);
+      this._specs[kind] = { kind, botY: bb.min.y, topY: bb.max.y, height: bb.max.y - bb.min.y, radius: m.radius, hover: !!m.hover };
     }
-    this._spawnMonster(yaw, null, null, loot);
+    return this._specs[kind];
+  }
+
+  /**
+   * Adds one monster at a place the scene model validated. Returns false when no place is good enough:
+   * then nothing appears (the game tries again later). Without a gyroscope it stands in front (no hiding).
+   */
+  spawnMonster(first = false, loot = null) {
+    const kinds = [...new Set(["puffer", "jelly", "slime", "imp"].sort(() => Math.random() - 0.5))];
+    if (this.fallback || !this.oriented || !this.sceneModel) {
+      this._spawnMonster(this._currentYaw() + rand(-0.2, 0.2), kinds[0], null, loot);
+      return true;
+    }
+    const view = this.view(), now = performance.now();
+    if (!view) return false;
+    let best = null;
+    for (const kind of kinds) {
+      const spot = this.sceneModel.requestSpot(this.thingSpec(kind), view, now, { avoid: this.monsters.map(m => m.spot).filter(Boolean) });
+      if (spot && (!best || spot.score > best.spot.score)) best = { kind, spot };
+    }
+    if (!best) best = this._crateCover(kinds, view, now);
+    if (!best) return false;
+    this._spawnMonster(0, best.kind, best.spot, loot);
+    return true;
+  }
+
+  /**
+   * No real furniture to hide behind: put a virtual crate on floor a depth scan confirmed, and the monster behind
+   * it. Both are virtual, so the hiding is exact. The monster's visible part must still have room behind it.
+   */
+  _crateCover(kinds, view, now) {
+    if (!this.sceneModel.scans.length) return null;
+    const make = pick([makeCrate, makeBarrel]);
+    const spec = this.propSpec(make);
+    const avoid = [...(this.props || []).map(p => p.spot), ...this.monsters.map(m => m.spot)].filter(Boolean);
+    const cover = this.sceneModel.requestSpot(spec, view, now, { openOnly: true, allowOpen: true, avoid });
+    if (!cover) return null;
+    for (const kind of kinds) {
+      const t = this.thingSpec(kind);
+      if (t.height < spec.height * 1.3) continue; // must stick out over the crate
+      const spot = { ...cover, id: cover.id + "m", pose: "crate", dist: cover.dist + spec.radius + t.radius + 0.15, at: now };
+      const res = this.sceneModel.check(spot, t, view, now);
+      if (!res.ok) continue;
+      const g = spec.group;
+      g.position.copy(this.sceneModel.position(cover, spec));
+      g.lookAt(this.camera.position.x, 0, this.camera.position.z);
+      shade(g);
+      this.root.add(g);
+      (this.props ||= []).push({ group: g, spot: cover, born: now, materials: collectMaterials(g) });
+      return { kind, spot: { ...spot, score: res.score } };
+    }
+    return null;
   }
 
   _currentYaw() {
@@ -754,6 +811,7 @@ export class World3D {
   }
 
   _spawnMonster(yaw, forcedKind, spot = null, loot = null) {
+    // (yaw is used only without a spot: fallback mode with no gyroscope)
     // Floating monsters are more common: they look right even if the floor height is slightly off.
     const kind = forcedKind || pick(["puffer", "puffer", "jelly", "jelly", "slime", "slime", "imp"]);
     const m = MONSTERS[kind]();
@@ -772,11 +830,9 @@ export class World3D {
     m.puffColor = m.mats[0]?.color ? "#" + m.mats[0].color.getHexString() : "#ffffff";
     m.dist = rand(2.6, 4.2);
     m.rise = 0;
-    // its height from the group origin (without the floor shadow), to hide the right part of it
-    const bb = new THREE.Box3().setFromObject(m.group);
-    m.botY = bb.min.y; m.topY = bb.max.y;
+    m.spec = this.thingSpec(kind);
+    m.spot = spot;
     m.nextShot = performance.now() + rand(...this.cfg.monsterFirstShotMs);
-    if (spot) this._placeAtSpot(m, spot);
     if (loot) this.setLoot(m, loot.id, loot.points);
     m.shadowMesh = contactShadow(m.radius * 1.1);
     m.group.add(m.shadowMesh);
@@ -862,8 +918,25 @@ export class World3D {
       }
     }
 
-    // monsters
-    for (const m of [...this.monsters]) { this._monsterAI(m, now); this._animateMonster(m, now, t); }
+    // real things in front of virtual ones
+    const view = this.oriented && this.sceneModel ? this.view() : null;
+    if (view) {
+      this.sceneModel._camPos = this.camera.position;
+      this.matteLayer.sync(this.sceneModel.mattes(view, now));
+    }
+    this._updateProps(view, now, t);
+    // monsters: one whose hiding place is no longer trusted is not drawn, and leaves after a while
+    for (const m of [...this.monsters]) {
+      if (view && m.spot && !m.dying) {
+        const alive = this.sceneModel.spotAlive(m.spot, view, now);
+        m.group.visible = alive;
+        if (alive) m.lostSince = 0;
+        else if (!m.lostSince) m.lostSince = now;
+        else if (now - m.lostSince > this.cfg.scene.spotLostMs) { this._remove(m); continue; }
+      }
+      this._monsterAI(m, now);
+      this._animateMonster(m, now, t);
+    }
     this._updateOrbs(now);
     if (now > this.nextGrowlAt && this.monsters.length) {
       this.nextGrowlAt = now + rand(6000, 12000);
@@ -893,22 +966,25 @@ export class World3D {
     if (!m.dying && now > m.nextTeleport && !m.charging) {
       m.teleportAt = now;
       m.nextTeleport = now + rand(7000, 14000);
-      this._puff(m.group.position.clone().setY(m.height * 0.5), m.puffColor);
-      const spot = this._pickCover(false, m);
-      if (spot) this._placeAtSpot(m, spot);
-      else {
-        m.spot = null; m.anchor = null;
-        m.yaw = m.homeYaw + rand(-0.5, 0.5) * (this.fallback ? 0.4 : 1);
-        m.dist = rand(2.6, 4.2);
+      const view = this.view();
+      const spot = m.spot && view && this.sceneModel
+        ? this.sceneModel.requestSpot(m.spec, view, now, { avoid: this.monsters.map(x => x.spot).filter(Boolean) }) : null;
+      if (spot) {
+        this._puff(m.group.position.clone().setY(m.height * 0.5), m.puffColor);
+        m.spot = spot;
+        this.onEvent?.("teleport", {});
       }
-      this.onEvent?.("teleport", {});
     }
     // behind cover: mostly hidden, comes up to shoot
     const riseTarget = m.charging || now - (m.lastShot || -1e9) < 700 || m.dying ? 1 : 0;
     m.rise += (riseTarget - m.rise) * 0.12;
-    if (m.anchor) this._anchorPose(m);
-    else m.group.position.set(Math.sin(m.yaw) * m.dist, 0, -Math.cos(m.yaw) * m.dist);
-    if (m.shadowMesh) m.shadowMesh.visible = !m.anchor;
+    if (m.spot) {
+      this.sceneModel._camPos = this.camera.position;
+      m.group.position.copy(this.sceneModel.position(m.spot, m.spec, m.spot.pose === "side" ? m.rise : 0));
+      if (m.spot.pose === "over") m.group.position.y += m.rise * this.cfg.spot.overLift;
+      m.dist = m.spot.dist;
+      m.yaw = Math.atan2(m.group.position.x, -m.group.position.z);
+    } else m.group.position.set(Math.sin(m.yaw) * m.dist, 0, -Math.cos(m.yaw) * m.dist);
     const x = m.group.position.x, z = m.group.position.z;
     // Turn towards a gaze target: mostly the player, sometimes look around.
     if (now > m.nextGaze) {
@@ -989,6 +1065,8 @@ export class World3D {
   // ------------------------------------------------------------------ cover
 
   /** World direction of a screen point, as seen with camera rotation q. */
+  rayDir(x, y, q) { return this._rayDir(x, y, q); }
+
   _rayDir(x, y, q) {
     const cam = this._tmpCam || (this._tmpCam = this.camera.clone());
     cam.fov = this.camera.fov; cam.aspect = this.camera.aspect; cam.updateProjectionMatrix();
@@ -996,168 +1074,6 @@ export class World3D {
     cam.quaternion.copy(q || this.camera.quaternion);
     cam.updateMatrixWorld(true);
     return new THREE.Vector3((x / this._w) * 2 - 1, -(y / this._h) * 2 + 1, 0.5).unproject(cam).sub(cam.position).normalize();
-  }
-
-  /**
-   * A piece of real furniture seen by the camera (box and silhouette mask in screen pixels, camera
-   * rotation q when seen). It becomes a hiding place: a monster stands behind it, and the app draws
-   * the real furniture pixels (inside its silhouette) over the hidden part of the monster.
-   */
-  addCover(box, q, label, mask) {
-    if (!this._ready || !this.oriented || !q || !this._w) return;
-    const kind = COVER_KINDS[label];
-    if (!kind || box.y <= 6) return;                         // its top must be visible
-    const fh = this.floorHeight;
-    const top = this._rayDir(box.x + box.w / 2, box.y, q);
-    const yb = Math.min(box.y + box.h, this._h - 1);
-    const bot = this._rayDir(box.x + box.w / 2, yb, q);
-    const l = this._rayDir(box.x, box.y + box.h * 0.3, q), r = this._rayDir(box.x + box.w, box.y + box.h * 0.3, q);
-    const wAng = l.angleTo(r), hAng = top.angleTo(bot);
-    // distance: from where it stands on the floor, else from its typical height
-    let dist = null;
-    if (box.y + box.h < this._h - 6 && bot.y < -0.08) {
-      const t = fh / -bot.y; dist = Math.hypot(bot.x * t, bot.z * t);
-    } else if (top.y < -0.04 && fh - kind.typH > 0.05) {
-      const t = (fh - kind.typH) / -top.y; dist = Math.hypot(top.x * t, top.z * t);
-    }
-    dist = Math.min(6, Math.max(0.8, dist ?? 2.5));
-    let a = this.anchors.find(x => x.label === label && x.dir.angleTo(top) < 0.16);
-    if (a) {
-      a.dir.lerp(top, 0.35).normalize();
-      a.dist += (dist - a.dist) * 0.3;
-      a.wAng += (wAng - a.wAng) * 0.35;
-      a.hAng += (hAng - a.hAng) * 0.35;
-      a.count++;
-    } else {
-      if (this.anchors.length >= 12) {
-        const old = this.anchors.filter(x => !this.monsters.some(m => m.anchor === x)).sort((p, q2) => p.seenAt - q2.seenAt)[0];
-        if (!old) return;
-        this.anchors = this.anchors.filter(x => x !== old);
-      }
-      a = { id: Math.random().toString(36).slice(2), label, dir: top.clone(), dist, wAng, hAng, count: 1 };
-      this.anchors.push(a);
-    }
-    a.seenAt = performance.now();
-    if (mask) a.mask = { box: mask.box, gw: mask.gw, gh: mask.gh, data: mask.data, q: q.clone(), at: performance.now(), canvas: maskCanvas(mask) };
-  }
-
-  /** Monsters that hide behind real furniture right now, with that furniture's latest silhouette. */
-  occluders() {
-    return this.monsters.filter(m => m.anchor && !m.dying).map(m => ({ monster: m, mask: m.anchor.mask || null }));
-  }
-
-  /** Real furniture closer than every virtual thing: it covers the whole virtual world where it is. */
-  nearFurniture(maxAge) {
-    const now = performance.now();
-    return this.anchors.filter(a => a.mask && a.count >= 2 && a.dist < this.cfg.nearFurnitureMeters && now - a.mask.at < maxAge);
-  }
-
-  /** Screen rectangle of a monster. */
-  monsterScreenBox(m) {
-    const b = new THREE.Box3().setFromObject(m.group);
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, any = false;
-    for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) {
-      const p = new THREE.Vector3(x, y, z).project(this.camera);
-      if (p.z > 1) continue;
-      any = true;
-      const sx = (p.x + 1) / 2 * this._w, sy = (1 - p.y) / 2 * this._h;
-      x0 = Math.min(x0, sx); y0 = Math.min(y0, sy); x1 = Math.max(x1, sx); y1 = Math.max(y1, sy);
-    }
-    return any ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
-  }
-
-  /** Where a monster behind a real object stands: on the line to the object's top (or side). */
-  _anchorPose(m) {
-    const a = m.anchor;
-    const H = m.topY - m.botY, W = m.radius * 2;
-    const hide = m.peek === "top" ? this.cfg.hideFraction : 0.5;
-    // far enough behind the object that the hidden part fits inside its outline on screen
-    let D = Math.max(a.dist + 0.35, this.cfg.monsterMinDist, (hide * H) / (0.8 * a.hAng));
-    if (m.peek === "side") D = Math.max(D, H / (0.85 * a.hAng));
-    D = Math.min(D, 9);
-    const up = new THREE.Vector3(0, 1, 0);
-    const dir = a.dir.clone();
-    let y;
-    if (m.peek === "top") {
-      dir.applyAxisAngle(up, m.lateral * a.wAng * 0.4);
-      const P = this.camera.position.clone().addScaledVector(dir, D);
-      y = P.y - (m.botY + hide * H) + m.rise * 0.3 * H;
-      m.group.position.set(P.x, y, P.z);
-    } else {
-      // at the left/right edge, half of it sticks out; leans out more to shoot
-      const out = (-0.05 * W + m.rise * 0.3 * W) / D;
-      dir.applyAxisAngle(up, -m.side * (a.wAng / 2 + out));
-      const axis = new THREE.Vector3().crossVectors(dir, up).normalize();
-      dir.applyAxisAngle(axis, -a.hAng * 0.5);
-      const P = this.camera.position.clone().addScaledVector(dir, D);
-      m.group.position.set(P.x, P.y - (m.botY + 0.5 * H), P.z);
-    }
-    m.yaw = Math.atan2(m.group.position.x, -m.group.position.z);
-    m.dist = Math.hypot(m.group.position.x, m.group.position.z);
-  }
-
-  /** Hiding places: real furniture (seen at least twice, big enough) and the virtual props. */
-  _hidingSpots() {
-    const spots = this.anchors
-      .filter(a => a.count >= 2 && a.hAng > this.cfg.minCoverAngle && a.wAng > this.cfg.minCoverAngle)
-      .map(a => ({ anchor: a, yaw: Math.atan2(a.dir.x, -a.dir.z), weight: 5, ref: a }));
-    if (!this.fallback) for (const cl of this.clusters) {
-      const b = new THREE.Box3().setFromObject(cl.group);
-      const size = b.getSize(new THREE.Vector3());
-      if (size.y < 0.3) continue;
-      const pos = cl.group.position;
-      const r = Math.max(size.x, size.z) / 2;
-      spots.push({ yaw: Math.atan2(pos.x, -pos.z), dist: Math.hypot(pos.x, pos.z) - r, width: r * 2, height: size.y, depth: r * 2, virtual: true, weight: 1, ref: cl });
-    }
-    return spots;
-  }
-
-  hasRealCover() {
-    return this._hidingSpots().some(s => s.anchor);
-  }
-
-  /** A free hiding spot: in view for the first monster, otherwise preferably out of view. */
-  _pickCover(first, self = null) {
-    const spots = this._hidingSpots().filter(sp => !this.monsters.some(m => m !== self && !m.dying && m.spot && m.spot.ref === sp.ref));
-    if (!spots.length) return null;
-    const view = this._currentYaw();
-    const scored = spots.map(sp => {
-      const off = Math.abs(angDiff(sp.yaw, view));
-      let w = sp.weight;
-      if (first) w *= off < 0.6 ? 4 : 0.3;
-      else w *= off > 0.8 ? 2 : 0.6;
-      if (self && self.spot && self.spot.ref === sp.ref) w *= 0.4;
-      return { sp, w };
-    });
-    let total = scored.reduce((a, b) => a + b.w, 0), r = Math.random() * total;
-    for (const x of scored) { if ((r -= x.w) <= 0) return x.sp; }
-    return scored[0].sp;
-  }
-
-  /** Puts a monster behind a hiding spot: over its top or peeking out at its side. */
-  _placeAtSpot(m, sp) {
-    m.spot = { ref: sp.ref };
-    if (sp.anchor) {
-      m.anchor = sp.anchor;
-      const tall = sp.anchor.label === "chair" || sp.anchor.label === "potted plant";
-      m.peek = Math.random() < (tall ? 0.6 : this.cfg.monsterPeekSideChance) ? "side" : "top";
-      m.side = Math.random() < 0.5 ? -1 : 1;
-      m.lateral = rand(-1, 1);
-      return;
-    }
-    m.anchor = null;
-    // virtual prop: real 3D occlusion, nothing sinks into the floor
-    const side = Math.random() < 0.5;
-    const halfAng = Math.atan2(sp.width / 2, sp.dist);
-    if (side) {
-      const sgn = Math.random() < 0.5 ? -1 : 1;
-      m.yaw = sp.yaw + sgn * (halfAng + Math.atan2(m.radius * 0.35, sp.dist));
-      m.dist = sp.dist + sp.depth * 0.55;
-    } else {
-      m.yaw = sp.yaw + rand(-0.4, 0.4) * halfAng;
-      m.dist = sp.dist + sp.depth + m.radius * 0.6 + 0.1;
-    }
-    m.homeYaw = m.yaw;
   }
 
   // ------------------------------------------------------------------ monsters shooting back
@@ -1180,6 +1096,72 @@ export class World3D {
       m.charging = 0;
       m.lastShot = now;
       m.nextShot = now + rand(...this.cfg.monsterShotMs);
+    }
+  }
+
+  // ------------------------------------------------------------------ props on real floor
+
+  propSpec(make) {
+    const g = make();
+    const bb = new THREE.Box3().setFromObject(g);
+    const r = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) / 2;
+    return { botY: Math.max(0, bb.min.y), topY: bb.max.y, height: bb.max.y - Math.max(0, bb.min.y), radius: Math.max(0.15, r), hover: false, group: g };
+  }
+
+  /** Places one small prop on floor that a depth scan confirmed. Returns true if placed. */
+  placeProp(now) {
+    const view = this.view();
+    if (!view || !this.sceneModel || this.fallback) return false;
+    this.props ||= [];
+    const make = pick([makeFern, makeGlowFlowers, makeMushrooms, makeCrystals, makeRocks, makeMushrooms, makeGlowFlowers]);
+    const spec = this.propSpec(make);
+    const avoid = [...this.props.map(p => p.spot), ...this.monsters.map(m => m.spot)].filter(Boolean);
+    const spot = this.sceneModel.requestSpot(spec, view, now, { openOnly: true, allowOpen: true, avoid });
+    if (!spot) return false;
+    const g = spec.group;
+    g.position.copy(this.sceneModel.position(spot, spec));
+    g.rotation.y = Math.random() * TAU;
+    shade(g);
+    this.root.add(g);
+    this.props.push({ group: g, spot, born: now, materials: collectMaterials(g) });
+    return true;
+  }
+
+  _updateProps(view, now, t) {
+    for (const p of [...(this.props || [])]) {
+      p.group.traverse(o => o.userData.animate && o.userData.animate(t));
+      const alive = view ? this.sceneModel.spotAlive(p.spot, view, now) : true;
+      const s = Math.min(1, (now - p.born) / 500) * (alive ? 1 : 0);
+      p.group.scale.setScalar(Math.max(0.001, s));
+      if (!alive) { this.root.remove(p.group); this.props = this.props.filter(x => x !== p); }
+    }
+  }
+
+  /** A monster leaves quietly (its hiding place is gone); the bank will place a new one. */
+  _remove(m) {
+    this._puff(m.group.position.clone().setY(m.height * 0.5), m.puffColor);
+    this.root.remove(m.group);
+    this.monsters = this.monsters.filter(x => x !== m);
+  }
+
+  /**
+   * Re-check monsters against the newest detections: a monster whose cover no longer hides it properly
+   * (failed twice in a row while on screen) moves to another place, or leaves.
+   */
+  revalidate(now) {
+    const view = this.view();
+    if (!view || !this.sceneModel) return;
+    this.sceneModel._camPos = this.camera.position;
+    for (const m of this.monsters) {
+      if (!m.spot || m.dying || m.charging) continue;
+      const res = this.sceneModel.check(m.spot, m.spec, view, now);
+      if (res.ok || res.reason === "not on screen" || res.reason === "behind the camera") { m.failCount = 0; continue; }
+      m.failCount = (m.failCount || 0) + 1;
+      if (m.failCount < 2) continue;
+      m.failCount = 0;
+      const spot = this.sceneModel.requestSpot(m.spec, view, now, { avoid: this.monsters.map(x => x.spot).filter(Boolean) });
+      if (spot) { this._puff(m.group.position.clone().setY(m.height * 0.5), m.puffColor); m.spot = spot; }
+      else this._remove(m);
     }
   }
 
@@ -1342,27 +1324,6 @@ export class World3D {
 }
 
 const ORB_COLOR = "#ff3d6e";
-const COVER_KINDS = {
-  couch: { depth: 0.9, maxH: 1.0, typH: 0.85 },
-  bed: { depth: 1.8, maxH: 0.8, typH: 0.55 },
-  "dining table": { depth: 0.9, maxH: 0.85, typH: 0.75 },
-  chair: { depth: 0.5, maxH: 1.0, typH: 0.9 },
-  "potted plant": { depth: 0.4, maxH: 1.3, typH: 0.8 }
-};
-/** Silhouette mask (alpha grid) → canvas; edges sharpened so the background doesn't ghost over monsters. */
-function maskCanvas(mask) {
-  const c = document.createElement("canvas");
-  c.width = mask.gw; c.height = mask.gh;
-  const g = c.getContext("2d");
-  const img = g.createImageData(mask.gw, mask.gh);
-  for (let i = 0; i < mask.data.length; i++) {
-    const a = Math.max(0, Math.min(1, (mask.data[i] / 255 - 0.4) / 0.2));
-    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = 255;
-    img.data[i * 4 + 3] = a * 255;
-  }
-  g.putImageData(img, 0, 0);
-  return c;
-}
 function angDiff(a, b) { return Math.atan2(Math.sin(b - a), Math.cos(b - a)); }
 
 let _orbTex = null;

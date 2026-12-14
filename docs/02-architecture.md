@@ -24,7 +24,11 @@ js/sound.js         Web Audio sounds and speech
 js/monsters.js      MonsterBank (one monster per 5 min) and StepCounter
 js/geo.js           GPS distance and watch
 js/hand.js          finger-gun gesture (MediaPipe Hands) — removed by WP3
-js/world.js         old 2D world — dead code, removed by WP0
+js/scene/*          view.js, scene-model.js, placement.js, depth-fit.js, depth-client.js (WP1/WP2, v13)
+js/render/matte-layer.js  hides virtual things behind real silhouettes (WP1, v13)
+js/depth-worker.js  Depth Anything V2 Small (v13)
+js/game/scores.js   leaderboard from hit events (v12)
+js/debug.js         ?debug=1 overlay (v12)
 vendor/             firebase.bundle.js, human.esm.js, three.bundle.js (r170), ort/ (onnxruntime-web 1.20.1, WASM only),
                     mphands/ (removed by WP3), face-api.esm.js (dead, removed by WP0)
 models/             blazeface, facemesh, faceres, antispoof (Human); w600k_mbf.onnx (ArcFace);
@@ -38,7 +42,6 @@ firestore.rules, firebase.json, .github/workflows/deploy-rules.yml   rules and t
 |---|---|
 | `#game-video` | Back camera, `object-fit: cover` |
 | `#world-canvas` | three.js: monsters, props, orbs, shadows (transparent background) |
-| `#occlude-canvas` | Camera pixels of furniture/people repainted over monsters — **removed by WP1** |
 | `#gun-canvas` | The pistol (separate three.js renderer) |
 | `#game-canvas` | 2D: tags over people, bullets, effects |
 | DOM | HUD, health, feedback, death overlay, floor calibration, buttons |

@@ -225,3 +225,33 @@ on the bed top; no spot anywhere inside the bed's volume; table against a wall y
 
 Tracking the player's position while walking (needs native AR). Recognising furniture classes beyond
 what YOLO knows. Lighting from depth (WP4 tier 2 uses the mesh this package builds).
+
+## As built (version 13)
+
+Implemented: tier A (A1–A3 for `over`, `side`, `under`), B1 (scans + floor fit), and from B3 the `open` floor spots
+(props) and a `crate` fallback. Changes from the plan, each for a reason found in testing on the owner's footage:
+
+1. **Feet always on the floor.** The old code sank monsters into the floor to control how much was hidden. Now a
+   monster stands on the floor (or hovers at its own height) at distance D behind the furniture; D is searched from
+   `near + kind.depth + radius` outward and the **nearest** D that passes validation is used (natural "right behind it").
+2. **Own cover only.** Coverage counts only the silhouette of the spot's own anchor. Any other silhouette (a person,
+   other furniture) covering more than `spot.blockedMax` (8%) of the thing refuses the spot. (A monster had been
+   accepted "behind" a person sitting on a sofa.)
+3. **Floor fit can mistake a horizontal surface for the floor** (a sofa seat or table top fits the same model at
+   another scale). Defences: furniture/person silhouettes are excluded from the fit; floor inliers must fill
+   `scan.bottomFloorShare` of the bottom 15% of the frame; and `sceneModel.scanAgrees(scan)` compares furniture
+   distances from depth with the floor-contact estimate — more than `scan.maxScaleError` (25%) median error drops the scan.
+4. **Depth use in validation:** visible samples must not have a real surface in front (`depthInFrontMax`), and the
+   median real distance behind the visible part must exceed `dist + radius + spot.roomBehind` ("room behind").
+   Without depth, `over` and `side` are still allowed (×`noDepthFactor`); `under`, `open`, `crate` need depth.
+5. **Crate fallback** (`World3D._crateCover`): no furniture spot → a virtual crate/barrel on depth-confirmed floor and the
+   monster behind it.
+6. The depth model was re-exported at 448×252 and quantized (27 MB); see `tools/models/README.md`. The worker tries
+   WebGPU and falls back to WASM; depth switches itself off if scans take more than `scan.disableAboveMs`.
+
+Not done yet (next steps for this package): B2 (scan → occluder mesh, so unknown objects like a sideboard also hide
+things), B3 `over`/`side` spots found from depth edges (would let monsters hide behind a sideboard or a wall corner,
+which YOLO cannot name), `on` pose (standing on a bed/table top).
+
+Measured in simulation (desktop CPU, single thread): depth scan ≈ 2.5–3 s per frame in the browser; YOLO-seg ≈ 0.65 s.
+The owner's iPhone numbers come from `probe.html` → `docs/device-reports/`.

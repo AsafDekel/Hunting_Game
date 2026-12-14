@@ -17,7 +17,7 @@ export const firebaseConfig = {
 //    different photos scored 0.51–0.89, different people at most 0.16.
 // =====================================================================
 // Shown on the home screen. Bump on every release players can notice (see CLAUDE.md).
-export const VERSION = 12;
+export const VERSION = 13;
 
 export const CONFIG = {
   // --- recognition ---
@@ -118,15 +118,59 @@ export const CONFIG = {
   orbSpeed: 2.4,                    // m/s: about 1.5 s to reach you, you can shoot it down
   orbMissChance: 0.72,              // about 1 shot in 3-4 hits you
   maxOrbs: 2,
-  monsterPeekSideChance: 0.3,       // peek out at the side of the cover instead of over it
-  hideFraction: 0.6,                // this much of a monster stays behind the furniture
-  nearFurnitureMeters: 2.2,         // furniture closer than this hides every virtual thing behind it
-  personMaskMaxAgeMs: 700,          // people move: only a fresh outline covers virtual things
   monsterMinDist: 2.6,              // meters: monsters behind close furniture stand a bit further back
-  minCoverAngle: 0.08,              // furniture smaller than this on screen (radians) is not a hiding place
-  maskMaxAgeMs: 4000,               // furniture outline older than this: the monster stays out of sight
-  firstMonsterWaitMs: 8000,         // at the start, wait this long for real furniture before using props
-  furnitureMinScore: 0.4,
+  furnitureMinScore: 0.4,           // YOLO confidence for furniture (and its silhouette)
+  // --- the real room (scene model): see docs/wp/WP1 and WP2
+  scene: {
+    anchorMinScore: 0.4,      // furniture detections below this are ignored
+    anchorMatchRad: 0.16,     // same label within this angle (radians) = the same piece of furniture
+    maxAnchors: 12,
+    onScreenGraceMs: 4000,    // furniture on screen but not re-detected for this long is not trusted (its monster hides)
+    dropAfterMs: 20000,       // ...and is forgotten after this long
+    spotLostMs: 3000,         // a monster whose hiding place is not trusted for this long leaves (and is placed again)
+    personMaxAgeMs: 700,      // people move: only a fresh outline hides virtual things
+    personDefaultDist: 2.0    // meters, when a person's feet are not visible
+  },
+  spot: {
+    anchorMinCount: 2,        // furniture must be detected at least this many times before something hides there
+    anchorMinIou: 0.5,        // ...and its last two outlines must agree this much
+    minConfidence: 0.5,       // below this score nothing is placed
+    searchMeters: 2.0,        // how far behind the furniture to look for a standing point
+    searchStep: 0.25,
+    minEdgeElevationDeg: -25, // an edge seen more steeply from above is a surface, not something to hide behind
+    underMaxHeight: 0.6,      // only small monsters go under a table
+    openMinDist: 1.5, openMaxDist: 4.5,
+    openSpacingRad: 0.35,     // things on open floor keep this angle apart
+    leanFraction: 0.5,        // a monster at a side edge leans out by this part of its width to shoot
+    overLift: 0.06,           // ...one behind a top edge rises by this many meters to shoot
+    roomBehind: 0.2,          // meters of free space needed behind a monster (when depth is known)
+    depthInFrontMargin: 0.25, depthInFrontMax: 0.15, // visible part: at most 15% may have a real surface in front
+    minOnScreen: 0.6,         // a place is judged only while at least 60% of the thing would be on screen
+    hidden: { over: [0.3, 0.75], side: [0.3, 0.7], under: [0.15, 0.6], open: [0, 0.08], crate: [0, 1] }, // allowed hidden share per pose
+    blockedMax: 0.08,         // at most this share of a thing may be covered by something other than its own cover
+    structureMin: 0.8,        // the hidden part must be a clean block at the bottom (over) or one side (side)
+    allowWithoutDepth: { over: true, side: true, under: false, open: false, crate: false },
+    noDepthFactor: 0.85       // confidence penalty when no depth scan confirms the place
+  },
+  scan: {
+    maxScans: 8,
+    enabled: true,            // depth scans (Depth Anything V2 Small in a worker)
+    minIntervalMs: 2000,      // at most one scan every 2 s
+    steadyMs: 400,            // ...taken only when the phone has been steady this long
+    steadyDegPerSec: 12,
+    newDirectionDeg: 25,      // ...and looks at least this far from every scan newer than freshMs
+    freshMs: 20000,
+    disableAboveMs: 6000,     // if a scan takes longer than this on the phone, depth is switched off
+    // floor fit (js/scene/depth-fit.js)
+    fitStep: 3, minDownY: 0.15, minCandidates: 300,
+    ransacIters: 200, inlierTol: 0.05, minInlierShare: 0.25,
+    maxScaleError: 0.25,      // a scan whose furniture distances disagree more than this with the floor-contact estimate is dropped
+    requireFurnitureCheck: false, // true = scans with no furniture in view to compare against are dropped too
+    bottomFloorShare: 0.3,    // the floor must show in the bottom part of the frame (else a table top could pass as floor)
+    minDepth: 0.3, maxDepth: 12
+  },
+  props: { max: 4 },        // plants, mushrooms, crystals: only on floor a depth scan confirmed
+  walk: { steps: 2, windowMs: 3000 }, // this many steps within this time = the player moved: the scene starts over
   playerHp: 4,                      // monster hit = 1, player hit = 2
   playerHitDamage: 2,
   regenMs: 30000,                   // +1 health after this long without damage
