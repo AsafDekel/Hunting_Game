@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FaceTag · בדיקת מכשיר</title>
+<style>
+  body { font: 16px -apple-system, system-ui, sans-serif; background: #0d1020; color: #eef; margin: 0; padding: 20px; }
+  h1 { font-size: 22px; margin: 0 0 8px; }
+  p { color: #aab; margin: 6px 0 14px; }
+  button { font-size: 18px; padding: 14px 18px; border-radius: 12px; border: 0; background: #6b4cff; color: white; width: 100%; margin: 6px 0; }
+  button:disabled { opacity: .5; }
+  #log { direction: ltr; text-align: left; white-space: pre-wrap; font: 12px ui-monospace, Menlo, monospace; background: #000a; padding: 10px; border-radius: 10px; min-height: 120px; }
+  video { width: 120px; border-radius: 8px; }
+</style>
+</head>
+<body>
+<h1>בדיקת מכשיר</h1>
+<p>הבדיקה מודדת מה הטלפון יודע לעשות, ולוקחת בערך 2-4 דקות. אל תסגור את הדף עד שמופיע "סיום".
+בסוף לחץ על "העתק תוצאה" והדבק אותה בצ'אט.</p>
+<button id="go">התחל בדיקה</button>
+<button id="copy" disabled>העתק תוצאה</button>
+<video id="v" playsinline muted autoplay hidden></video>
+<div id="log"></div>
+<script type="module">
+// Models to time: [label, file, input shape]. Missing files are reported as missing.
+const MODELS = [
+  ["arcface", "../models/w600k_mbf.onnx", [1, 3, 112, 112]],
+  ["yolo-seg", "../models/yolov8n-seg.onnx", [1, 3, 640, 640]],
+  ["depth", "../models/depth_anything_v2_vits_q8.onnx", [1, 3, 448, 252]]
+];
+const out = { at: new Date().toISOString(), page: "probe v1" };
+const log = t => { document.getElementById("log").textContent += t + "\n"; };
+const done = (k, v) => { out[k] = v; log(`${k}: ${JSON.stringify(v)}`); };
+
+function bench(model, input, provider, runs) {
+  return new Promise(resolve => {
+    const w = new Worker(new URL("js/bench-worker.js", location.href), { type: "module" });
+    const timer = setTimeout(() => { w.terminate(); resolve({ ok: false, error: "timeout 180s" }); }, 180000);
+    w.onmessage = e => { clearTimeout(timer); w.terminate(); resolve(e.data); };
+    w.onerror = e => { clearTimeout(timer); w.terminate(); resolve({ ok: false, error: e.message || "worker error" }); };
+    w.postMessage({ model, input, provider, runs });
+  });
+}
+
+async function exists(url) {
+  try { const r = await fetch(new URL(url, new URL("js/", location.href)), { method: "HEAD" }); return r.ok; } catch { return false; }
+}
+
+document.getElementById("go").onclick = async () => {
+  document.getElementById("go").disabled = true;
+  done("device", { ua: navigator.userAgent, screen: `${screen.width}x${screen.height}`, dpr: devicePixelRatio,
+    cores: navigator.hardwareConcurrency || null, memoryGB: navigator.deviceMemory || null, isolated: !!self.crossOriginIsolated });
+
+  // Motion permissions must be asked inside this tap.
+  const perm = async cls => {
+    try { return typeof cls?.requestPermission === "function" ? await cls.requestPermission() : (cls ? "not needed" : "missing"); }
+    catch (e) { return "error: " + e.message; }
+  };
+  const orient = await perm(window.DeviceOrientationEvent), motion = await perm(window.DeviceMotionEvent);
+  let n = 0;
+  const h = () => n++;
+  addEventListener("deviceorientation", h);
+  await new Promise(r => setTimeout(r, 1000));
+  removeEventListener("deviceorientation", h);
+  done("sensors", { orientation: orient, motion, orientationEventsPerSec: n });
+
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    const v = document.getElementById("v"); v.srcObject = s; v.hidden = false;
+    await new Promise(r => v.onloadedmetadata = r);
+    const st = s.getVideoTracks()[0].getSettings();
+    done("camera", { width: v.videoWidth, height: v.videoHeight, frameRate: st.frameRate || null });
+    s.getTracks().forEach(t => t.stop()); v.hidden = true;
+  } catch (e) { done("camera", { error: e.message }); }
+
+  let gpu = { present: !!navigator.gpu };
+  try { if (navigator.gpu) { const a = await navigator.gpu.requestAdapter(); gpu.adapter = !!a; gpu.info = a?.info ? { vendor: a.info.vendor, architecture: a.info.architecture } : null; } }
+  catch (e) { gpu.error = e.message; }
+  done("webgpu", gpu);
+  let xr = "missing";
+  try { if (navigator.xr) xr = await navigator.xr.isSessionSupported("immersive-ar"); } catch (e) { xr = "error: " + e.message; }
+  done("webxrAR", xr);
+
+  for (const [label, file, input] of MODELS) {
+    if (!(await exists(file))) { done(`model:${label}`, "file missing"); continue; }
+    log(`… ${label} (wasm)`);
+    done(`model:${label}:wasm`, await bench(file, input, "wasm", label === "depth" ? 4 : 8));
+    if (gpu.adapter) {
+      log(`… ${label} (webgpu)`);
+      done(`model:${label}:webgpu`, await bench(file, input, "webgpu", 8));
+    }
+  }
+  log("סיום ✓");
+  document.getElementById("copy").disabled = false;
+};
+
+document.getElementById("copy").onclick = async () => {
+  const text = JSON.stringify(out);
+  try { await navigator.clipboard.writeText(text); document.getElementById("copy").textContent = "הועתק ✓"; }
+  catch { prompt("העתק:", text); }
+};
+</script>
+</body>
+</html>

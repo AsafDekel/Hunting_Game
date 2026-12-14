@@ -21,7 +21,7 @@ Update the Status column when you finish (and only then). Allowed values: `not s
 
 | WP | Title | Owner request (2026-12-14) | Depends on | Status |
 |---|---|---|---|---|
-| WP0 | Foundations: tests in the repo, device probe, debug overlay, clean-up | (enables the rest) | — | not started |
+| WP0 | Foundations: tests in the repo, device probe, debug overlay, clean-up | (enables the rest) | — | done (version 12). Deviation: no rendered synthetic room (0.3); WP1/WP2 tests build synthetic masks in code instead. Depth model added early. |
 | WP1 | Occlusion without repainting the camera image | 1: the bed looked "virtual and pixelated" | WP0 | not started |
 | WP2 | Scene understanding and placement: place only where there is really room | 2 and 4: monster "inside" the bed; props in wrong places | WP0, WP1 | not started |
 | WP3 | Shooting: charge and swipe | 3: replace the hand gesture | WP0 | not started |

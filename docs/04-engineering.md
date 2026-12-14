@@ -23,7 +23,7 @@
 
 Three levels. A work package lists which tests it must add.
 
-1. **Unit tests** (`tools/test/unit/*.test.mjs`, run with `node --test tools/test/unit`): every pure
+1. **Unit tests** (`tools/test/unit/*.test.mjs`, run with `node --test tools/test/unit/*.test.mjs`): every pure
    module. Fast, no browser. These run in CI on every push (WP0 adds the workflow).
 2. **Simulation tests** (`tools/test/e2e/*.py`, Playwright + Chrome with a fake camera): the real page
    against a local static server, a Firebase stub, and a fake camera video. They check behaviour and

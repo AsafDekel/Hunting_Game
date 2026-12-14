@@ -47,7 +47,7 @@ Create `tools/test/unit/` with `node --test` files (shim `localStorage` and `cry
 | `js/tracker.js` `decideIdentity` | clear match → player; below threshold but within `uncertainBand` → unknown; self candidate → `self` |
 | scores | move the body of `computeScores` (in `app.js`) into `js/game/scores.js` as `scoreTable(hits, players, config)`; test theft never below 0, loot claimed once, legacy ids mapped through `migratedTo` |
 
-Add `.github/workflows/test.yml`: on push and pull request, Node 20, `node --test tools/test/unit`.
+Add `.github/workflows/test.yml`: on push and pull request, Node 20, `node --test tools/test/unit/*.test.mjs`.
 
 ### 0.3 Synthetic test room
 
@@ -103,7 +103,7 @@ checklist in `CLAUDE.md` still applies.
 
 ## Acceptance
 
-- [ ] `node --test tools/test/unit` passes locally and in the GitHub Action.
+- [ ] `node --test tools/test/unit/*.test.mjs` passes locally and in the GitHub Action.
 - [ ] `python3 tools/test/e2e/smoke.py` passes from a fresh clone (after installing Playwright) and its screenshot shows the game screen.
 - [ ] A test using `__ft.injectScene` with `room-masks.json` creates anchors in `world.anchors` with the right labels.
 - [ ] `?test=1` on a non-local host does nothing (unit-test the guard function with a fake `location`).

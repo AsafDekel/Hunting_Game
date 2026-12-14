@@ -68,6 +68,10 @@ async def main():
         await page.wait_for_selector("#screen-game:not([hidden])", timeout=60000)
         await page.wait_for_function("document.querySelectorAll('#hud-health span.on').length > 0", timeout=60000)
         hp = await page.evaluate("document.querySelectorAll('#hud-health span.on').length")
+        hooks = await page.evaluate("!!(window.__ft && window.__ft.game && window.__ft.world)")
+        label = await page.evaluate("document.getElementById('version-label').textContent")
+        if not hooks: errors.append("test hooks missing")
+        if "גרסה" not in label: errors.append("version label missing: " + label)
         await page.wait_for_timeout(3000)
         await page.screenshot(path=str(OUT / "smoke-game.png"))
         await browser.close()
@@ -78,4 +82,5 @@ async def main():
     sys.exit(0 if ok else 1)
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

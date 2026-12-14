@@ -17,6 +17,9 @@ python3 tools/test/e2e/smoke.py
 
 Loading the models without a GPU takes up to a few minutes; the script waits on conditions, not on fixed times.
 
-To be added by WP0: `unit/` (node --test), the `?test=1` hooks (`window.__ft`, config override,
-`injectScene`), the synthetic room under `media/`. `out/` and `private/` are git-ignored;
+Unit tests: `node --test tools/test/unit/*.test.mjs` (also run by `.github/workflows/test.yml` on every push).
+
+Test hooks (only on localhost with `?test=1`): `window.__ft` = `{ game, world, state, config, resolveShot,
+targetUnderCrosshair, computeScores, injectScene }`; set `__ft.injectScene = async () => scene` to feed exact
+detections; `localStorage["facetag:configOverride"]` (JSON) is merged into `CONFIG` at start. `out/` and `private/` are git-ignored;
 `private/` is for media showing real people or homes and must never be committed.

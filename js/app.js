@@ -1,4 +1,6 @@
-import { CONFIG, firebaseConfig } from "./config.js";
+import { CONFIG, firebaseConfig, VERSION, TEST_MODE } from "./config.js";
+import { scoreTable } from "./game/scores.js";
+import * as debug from "./debug.js";
 import * as fb from "./firebase.js";
 import { loadModels, detectFaces, detectScene, startCamera, stopCamera, drawLastCrop } from "./face.js";
 import { emptySignature, isEmpty, allSamples, simTo, maxCross, withRecent, withAssisted, cosine, median } from "./signature.js";
@@ -61,6 +63,8 @@ function faceCheckDue() {
 
 async function boot() {
   show("loading");
+  $("version-label").textContent = `FaceTag · גרסה ${VERSION}`;
+  debug.init({ version: VERSION });
   if (!firebaseConfig.apiKey || firebaseConfig.apiKey.startsWith("PASTE")) {
     return fail("חסרות הגדרות Firebase בקובץ js/config.js.");
   }
@@ -680,50 +684,7 @@ $("btn-switch-user").onclick = async () => {
 
 async function computeScores() {
   const [hits, players] = await Promise.all([fb.fetchAllHits(), fb.fetchAllPlayers()]);
-  const moved = new Map(players.filter(p => p.migratedTo).map(p => [p.id, p.migratedTo]));
-  const table = new Map(players.filter(p => !p.migratedTo).map(p => [p.id, { id: p.id, name: p.name, points: 0, kills: 0, deaths: 0 }]));
-  const row = (id, name) => {
-    id = moved.get(id) || id;
-    if (!table.has(id)) table.set(id, { id, name: name || "?", points: 0, kills: 0, deaths: 0 });
-    return table.get(id);
-  };
-  // In time order, because stolen points depend on what the victim had at that moment (never below 0).
-  const ts = h => typeof h.at === "number" ? h.at : h.createdAt && h.createdAt.toMillis ? h.createdAt.toMillis() : typeof h.createdAt === "number" ? h.createdAt : 0;
-  hits.sort((a, b) => ts(a) - ts(b));
-  const steal = victim => {
-    const n = Math.min(CONFIG.stealPoints, Math.max(0, victim.points));
-    victim.points -= n;
-    return n;
-  };
-  const pots = new Map(), claimed = new Set();
-  for (const h of hits) {
-    const kind = h.kind || "player-kill"; // hits from older versions count as kills
-    const shooter = row(h.shooterId, h.shooterName);
-    if (kind === "monster-death") {            // killed by a monster: it takes the points (a loot bag)
-      shooter.deaths++;
-      const n = steal(shooter);
-      if (h.lootId) pots.set(h.lootId, n);
-      continue;
-    }
-    if (kind === "loot") {                      // somebody killed that monster: the bag is theirs
-      if (h.lootId && pots.has(h.lootId) && !claimed.has(h.lootId)) {
-        claimed.add(h.lootId);
-        shooter.points += pots.get(h.lootId);
-      }
-      continue;
-    }
-    const points = typeof h.points === "number" ? h.points : kind === "player-kill" ? CONFIG.points.playerKill : 0;
-    shooter.points += points;
-    if (kind === "player-kill") {
-      shooter.kills++;
-      if (h.targetId) {
-        const victim = row(h.targetId, h.targetName);
-        victim.deaths++;
-        if (h.steal) shooter.points += steal(victim);
-      }
-    }
-  }
-  return [...table.values()];
+  return scoreTable(hits, players, CONFIG);
 }
 
 async function refreshStats() {
@@ -958,7 +919,10 @@ async function detectLoop() {
     try {
       game.frameNo = (game.frameNo || 0) + 1;
       const q = world.getQuaternion(); // camera rotation when this frame was taken
-      const scene = await detectScene($("game-video"), { age: game.frameNo % 4 === 1 });
+      const t0 = performance.now();
+      // Tests can feed exact detections (boxes, masks) instead of running the models.
+      const scene = window.__ft?.injectScene ? await window.__ft.injectScene() : await detectScene($("game-video"), { age: game.frameNo % 4 === 1 });
+      debug.tick("detect", performance.now() - t0);
       if (!game.running) break;
       const now = Date.now();
       dropOwnArm(scene);
@@ -1118,6 +1082,7 @@ function targetUnderCrosshair(point) {
 
 function renderLoop() {
   if (!game.running) return;
+  debug.tick("frame");
   const c = $("game-canvas");
   const ctx = c.getContext("2d");
   const g = geometry();
@@ -1144,6 +1109,7 @@ function renderLoop() {
   if (gunView && world.gun) world.gun.setLock(target ? (shootable(target) ? "good" : "bad") : null);
   if (!handAim && target && !shootable(target)) { $("gun-dot").classList.add("bad"); } else $("gun-dot").classList.remove("bad");
   game.bullets?.draw(ctx, now);
+  debug.drawShapes(ctx);
   const key = target ? (target.track ? `${target.type}:${target.track.id}` : target.monster ? `m:${target.monster.id}` : `o:${target.orb?.id}`) : null;
   if (key && key !== game.lockKey) play("lock");
   game.lockKey = key;
@@ -1886,3 +1852,8 @@ $("btn-hit-ok").onclick = () => {
 };
 
 boot();
+
+// ---------------------------------------------------------------- test hooks (localhost + ?test=1 only)
+if (TEST_MODE) {
+  window.__ft = { game, world, state, config: CONFIG, resolveShot, targetUnderCrosshair, computeScores, injectScene: null };
+}

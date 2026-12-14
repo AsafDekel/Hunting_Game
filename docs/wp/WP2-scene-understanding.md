@@ -141,16 +141,14 @@ chosen input size and the model file is ≤ 30 MB (or the owner agrees to more).
 
 ### B1. Depth scans (release 1: no gameplay change, debug view only)
 
-- **Model:** Depth Anything V2 **Small** (ViT-S, about 25 M parameters, Apache-2.0), ONNX. Source:
-  Hugging Face `onnx-community/depth-anything-v2-small`, folder `onnx/`. Expected sizes by precision:
-  about 100 MB float32, 50 MB float16, 26 MB 8-bit — verify, and take the smallest that passes the
-  quality gate below. If the sandbox cannot reach huggingface.co, ask the owner (see `CLAUDE.md`).
-  Save as `models/depth_anything_v2_small.onnx`; bump `CACHE` in `sw.js`.
+- **Model (already in the repo since version 12):** `models/depth_anything_v2_vits_q8.onnx` — Depth Anything V2
+  **Small** (Apache-2.0), 27 MB, 8-bit, fixed input `[1, 3, 448, 252]` (portrait). How it was made:
+  `tools/models/README.md`. Speed on the owner's iPhone: `docs/device-reports/`.
 - **Runtime:** new `js/depth-worker.js` (same pattern as `js/yolo-worker.js`). Try the WebGPU
   execution provider first (vendor the WebGPU build of `onnxruntime-web` 1.20.1 from npm into
   `vendor/ort/`; check the package's `dist/` for the exact file names), fall back to WASM.
   Feature-detect; never assume WebGPU works because `navigator.gpu` exists — run one inference and catch.
-- **Input:** letterbox the frame to 252 × 448 (both multiples of 14), RGB, ImageNet mean/std
+- **Input:** resize the frame to 252 wide × 448 high (the camera frame has the same 9:16 shape, so no letterbox), RGB, ImageNet mean/std
   (0.485, 0.456, 0.406 / 0.229, 0.224, 0.225). Output: one float per pixel, **relative inverse depth**
   (bigger = nearer, unknown scale and shift).
 - **When to scan** (`CONFIG.scan`): game start; when the phone has been steady (< 10°/s) for 400 ms and

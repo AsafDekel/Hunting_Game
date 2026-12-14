@@ -16,6 +16,9 @@ export const firebaseConfig = {
 //    Face similarity (ArcFace cosine): 1 = identical. In tests the same person in
 //    different photos scored 0.51–0.89, different people at most 0.16.
 // =====================================================================
+// Shown on the home screen. Bump on every release players can notice (see CLAUDE.md).
+export const VERSION = 12;
+
 export const CONFIG = {
   // --- recognition ---
   signatureModel: "arcface-w600k-mbf-v2", // changing the model forces everyone to re-register
@@ -74,8 +77,8 @@ export const CONFIG = {
   killProtectMs: 30000,       // after a kill, that player can't be hit again by you for 30 s
   npcKillMemoryMs: 90000,     // the same NPC can't give points again for 90 s
   npcSameSim: 0.45,
-  npcSameDirectionDeg: 6,
-  ignoreZoneDeg: 7,           // spots the player marked as a screen/picture are ignored in this radius     // an NPC killed in (almost) the same direction counts as the same one
+  npcSameDirectionDeg: 6,     // an NPC killed in (almost) the same direction counts as the same one
+  ignoreZoneDeg: 7,           // spots the player marked as a screen/picture are ignored in this radius
 
   // --- shooting: timing bar ---
   timingZoneWidth: 0.10,   // green part of the bar (0.10 = 10%)
@@ -116,10 +119,10 @@ export const CONFIG = {
   orbMissChance: 0.72,              // about 1 shot in 3-4 hits you
   maxOrbs: 2,
   monsterPeekSideChance: 0.3,       // peek out at the side of the cover instead of over it
-  hideFraction: 0.6,
-  nearFurnitureMeters: 2.2,
-  personMaskMaxAgeMs: 700,          // people move: only a fresh outline covers virtual things         // furniture closer than this hides every virtual thing behind it
-  monsterMinDist: 2.6,              // meters: monsters behind close furniture stand a bit further back                // this much of a monster stays behind the furniture
+  hideFraction: 0.6,                // this much of a monster stays behind the furniture
+  nearFurnitureMeters: 2.2,         // furniture closer than this hides every virtual thing behind it
+  personMaskMaxAgeMs: 700,          // people move: only a fresh outline covers virtual things
+  monsterMinDist: 2.6,              // meters: monsters behind close furniture stand a bit further back
   minCoverAngle: 0.08,              // furniture smaller than this on screen (radians) is not a hiding place
   maskMaxAgeMs: 4000,               // furniture outline older than this: the monster stays out of sight
   firstMonsterWaitMs: 8000,         // at the start, wait this long for real furniture before using props
@@ -143,3 +146,24 @@ export const CONFIG = {
   locationUploadMinMs: 30000,
   locationUploadMinMeters: 5
 };
+
+// =====================================================================
+// 3) Test mode: only on the developer's own computer (localhost + ?test=1).
+//    Lets automated tests change numbers without editing this file.
+// =====================================================================
+export function isTestMode(loc) {
+  return !!loc && ["localhost", "127.0.0.1"].includes(loc.hostname) && new URLSearchParams(loc.search).has("test");
+}
+export const TEST_MODE = typeof location !== "undefined" && isTestMode(location);
+
+export function deepMerge(target, src) {
+  for (const [k, v] of Object.entries(src || {})) {
+    if (v && typeof v === "object" && !Array.isArray(v) && target[k] && typeof target[k] === "object" && !Array.isArray(target[k])) deepMerge(target[k], v);
+    else target[k] = v;
+  }
+  return target;
+}
+
+if (TEST_MODE && typeof localStorage !== "undefined") {
+  try { deepMerge(CONFIG, JSON.parse(localStorage.getItem("facetag:configOverride") || "{}")); } catch (e) { console.warn("config override", e); }
+}
