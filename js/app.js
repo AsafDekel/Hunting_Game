@@ -11,7 +11,7 @@ import { normalizePhone, playerIdForPhone } from "./account.js";
 import { MonsterBank, StepCounter } from "./monsters.js";
 import { ShotInput } from "./game/shot-input.js";
 import { spreadPx, offsetOf, impactPoint, damageFor, quality } from "./game/shot.js";
-import { Bullets } from "./bullets.js";
+import { Lasers } from "./render/laser.js";
 import { levelFor, maxHp, maxMana, xpFor, pvpDamage, unlocksAt, xpToReach } from "./game/progression.js";
 import { ManaPool, canCast, cast, isActive } from "./game/spells.js";
 import { World3D } from "./world3d.js";
@@ -848,7 +848,7 @@ async function startGame() {
   game.running = true;
   markRunning(true);
   game.startedAt = Date.now();
-  game.bullets = new Bullets();
+  game.lasers = new Lasers(CONFIG.laser);
   loadProgress();
   game.hp = myMaxHp();
   game.lastDamage = Date.now();
@@ -1160,7 +1160,7 @@ function renderLoop() {
   const torchAt = sv && sv.state === "aiming" ? sv.aim : null;
   atmosphere.update(now, { w: g.dw, h: g.dh, brightness: world.brightness, aim: torchAt });
   if (atmosphere.on) world.aimTorch(atmosphere.tx, atmosphere.ty, CONFIG.dark.torchRadius);
-  game.bullets?.draw(ctx, now);
+  game.lasers?.draw(ctx, now);
   debug.drawShapes(ctx);
   const key = target ? (target.track ? `${target.type}:${target.track.id}` : target.monster ? `m:${target.monster.id}` : `o:${target.orb?.id}`) : null;
   if (key && key !== game.lockKey) play("lock");
@@ -1249,10 +1249,11 @@ function shotFired({ aim, power }) {
   play("shot");
   if (q === "perfect") setTimeout(() => play("lock"), 40);
   flash();
-  world.gun?.fire(now);
+  world.gun?.fire(now, power);
   shake();
   const target = targetUnderCrosshair(hit);
-  shootBullet(shotOrigin(g), target ? { x: target.x, y: target.y } : hit, target, () => resolveShot(target, { damage: damageFor(power, CONFIG.shot), power }));
+  // the beam goes to where the shot landed (not to the target's centre): you see how close it was
+  shootBullet(shotOrigin(g), hit, target, () => resolveShot(target, { damage: damageFor(power, CONFIG.shot), power }), power);
   game.shotsFired = (game.shotsFired || 0) + 1;
   if (game.shotsFired >= 3) localStorage.setItem("facetag:shotHintDone", "1");
   debug.set("shot", { power: +power.toFixed(2), offset: +offsetOf(aim, { x: g.dw / 2, y: g.dh / 2 }, size).toFixed(2), spreadPx: Math.round(spread), quality: q });
@@ -1277,12 +1278,18 @@ function drawShotUI(ctx, g, sv, target, good) {
     if (sv.state === "aiming") {
       const size = { w: g.dw, h: g.dh };
       const r = spreadPx(sv.power, offsetOf(sv.aim, c, size), size, CONFIG.shot);
+      // a thin aiming laser from the muzzle to the circle
       const m = world.gun?.visible ? world.gun.muzzleScreen(g.dw, g.dh) : { x: c.x, y: g.dh };
       const grad = ctx.createLinearGradient(m.x, m.y, sv.aim.x, sv.aim.y);
-      grad.addColorStop(0, `rgba(${color},0)`); grad.addColorStop(1, `rgba(${color},0.55)`);
-      ctx.strokeStyle = grad; ctx.lineWidth = 3; ctx.setLineDash([6, 8]);
-      ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.quadraticCurveTo((m.x + sv.aim.x) / 2, Math.min(m.y, sv.aim.y) - 30, sv.aim.x, sv.aim.y); ctx.stroke();
-      ctx.setLineDash([]);
+      grad.addColorStop(0, `rgba(${color},0.15)`); grad.addColorStop(1, `rgba(${color},0.8)`);
+      ctx.strokeStyle = grad; ctx.lineWidth = 1.5 + sv.power;
+      ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.lineTo(sv.aim.x, sv.aim.y); ctx.stroke();
+      // where the finger is sending the circle (it slides there, and past it when the shot is strong)
+      if (sv.target) {
+        ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 1.5; ctx.setLineDash([3, 4]);
+        ctx.beginPath(); ctx.arc(sv.target.x, sv.target.y, 7, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
+      }
       ctx.strokeStyle = `rgba(${color},0.9)`; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(sv.aim.x, sv.aim.y, Math.max(8, r), 0, Math.PI * 2); ctx.stroke();
       ctx.fillStyle = `rgba(${color},1)`;
@@ -1303,9 +1310,9 @@ function shotOrigin(g) {
   return { x: g.dw / 2, y: g.dh + 20 };
 }
 
-function shootBullet(from, to, target, onArrive) {
-  const color = target ? (target.type === "monster" || target.type === "orb" ? "150,255,90" : "255,200,90") : "120,230,255";
-  game.bullets?.fire(from, to, { color, hit: !!target, depth: target ? 0.55 : 0.35, onArrive });
+function shootBullet(from, to, target, onArrive, power = 1) {
+  const color = target ? (target.type === "monster" || target.type === "orb" ? "120,255,140" : "255,190,90") : "90,220,255";
+  game.lasers?.fire(from, to, { color, hit: !!target, power, onArrive });
 }
 
 function flash() {

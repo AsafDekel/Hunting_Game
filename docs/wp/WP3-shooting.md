@@ -122,3 +122,13 @@ and distance are known; swipe direction is compared with it using the compass he
   The e2e sends pointer events from inside the page because the test machine draws ~3 frames a second and real
   mouse moves arrive merged and late.
 - Not done: owner check on a real iPhone (§7 last box).
+
+## Changed in version 18 (owner's feedback, 14 Dec)
+
+- Aiming: fixed gain 1.8 → `aimGainFor(power)` (0.55 → 1.25) plus `glideStep` (spring with power-dependent damping)
+  in `js/game/shot.js`; `ShotInput.view()` advances the glide each frame and reports `aim` (the sliding circle) and
+  `target` (where the finger sends it, drawn as a small dashed ring). Cancel is judged by the finger position only.
+- The bullet effect (`js/bullets.js`, removed) became a laser beam (`js/render/laser.js`); a thin aiming laser
+  runs from the muzzle to the circle while aiming.
+- New rifle and gloved hands in `js/viewgun.js` with generated surface maps (`js/render/surface-maps.js`);
+  `tools/test/gun.html` renders it alone for screenshots (`?charge=&lock=&shot=&laser=`).

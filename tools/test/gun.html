@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- Test only: renders the first-person rifle alone over a grey room photo stand-in, for screenshots.
+     ?charge=0..1&lock=good|bad&shot=1&w=390&h=844 -->
+<meta charset="utf-8">
+<style>html,body{margin:0;background:#2b2e33}canvas{position:fixed;inset:0;width:100vw;height:100vh}
+body{background:linear-gradient(#5b6068,#3a3d42 55%,#26282b)}</style>
+<canvas id="c"></canvas><canvas id="fx"></canvas>
+<script type="module">
+import { ViewGun } from "../../js/viewgun.js";
+const q = new URLSearchParams(location.search);
+const c = document.getElementById("c");
+const gun = new ViewGun(c);
+gun.visible = true;
+gun.resize(innerWidth, innerHeight);
+gun.setCharge(Number(q.get("charge") || 0));
+if (q.get("rest")) gun.rest.set(...q.get("rest").split(",").map(Number));
+if (q.get("rot")) gun.base.set(...q.get("rot").split(",").map(Number));
+gun.setLock(q.get("lock"));
+if (q.get("hl")) { gun.M.glove.color.set(0xff3030); gun.M.palm.color.set(0x30ff30); gun.M.armour.color.set(0x3030ff); }
+if (q.get("cam")) { const [x, y, z] = q.get("cam").split(",").map(Number); gun.camera.position.set(x, y, z); gun.camera.lookAt(0.0, -0.15, -0.6); }
+if (q.get("solo")) for (const c of gun.gun.children) if (c !== gun.supportHand && c !== gun.gripHand && c.type !== "Sprite") c.visible = c.isMesh && c.geometry.type === "CylinderGeometry" && c.position.x > 0.2 && c.position.x < 0.4 ? true : false;
+let t = 1000;
+if (q.get("shot")) gun.fire(t - 20, 1);
+for (let i = 0; i < 40; i++) { gun.update(t); t += 2; }
+if (q.get("shot")) { gun.shotAt = t - 15; gun.update(t); }
+gun.render();
+const m = gun.muzzleScreen(innerWidth, innerHeight);
+window.MUZZLE = m;
+if (q.get("laser")) {
+  const { Lasers } = await import("../../js/render/laser.js");
+  const { CONFIG } = await import("../../js/config.js");
+  const fx = document.getElementById("fx");
+  fx.width = innerWidth * devicePixelRatio; fx.height = innerHeight * devicePixelRatio;
+  const ctx = fx.getContext("2d"); ctx.scale(devicePixelRatio, devicePixelRatio);
+  const L = new Lasers(CONFIG.laser);
+  const s = L.fire(m, { x: innerWidth * 0.45, y: innerHeight * 0.33 }, { power: Number(q.get("laser")), color: "120,255,140" });
+  s.born = performance.now() - CONFIG.laser.flareMs - 40;
+  L.draw(ctx, performance.now());
+}
+window.DONE = true;
+</script>

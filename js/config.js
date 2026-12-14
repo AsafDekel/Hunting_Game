@@ -17,7 +17,7 @@ export const firebaseConfig = {
 //    different photos scored 0.51–0.89, different people at most 0.16.
 // =====================================================================
 // Shown on the home screen. Bump on every release players can notice (see CLAUDE.md).
-export const VERSION = 17;
+export const VERSION = 18;
 
 export const CONFIG = {
   // --- recognition ---
@@ -96,10 +96,12 @@ export const CONFIG = {
     invulnerable: { level: 2, cost: 10, durationMs: 6000, cooldownMs: 45000 }
   },
   playersDebounceMs: 500,                          // the live player list is rebuilt at most this often
+  // --- the laser shot's look (js/render/laser.js); the hit is judged when the beam reaches full strength
+  laser: { widthMin: 8, widthMax: 30, farWidth: 0.4, flareMs: 60, holdMs: 160, fadeMs: 280 }, // width (px) at the muzzle grows with power; the far end is farWidth × that
   // --- dark mode (docs/03-game-design.md §7): display only, the models always read the clean camera frames
   dark: {
-    level: 0.75,             // strength of the dark layer (0 = off). Mid-grey becomes about 1/3 as bright, lamps stay bright
-    burnColor: [140, 153, 191], // colour-burn colour (r, g, b): lower = darker; blue is burned less = a cold night tint
+    level: 0.8,              // strength of the dark layer (0 = off). Mid-grey 61% darker (v16: 50%), lamps stay bright (owner: "a little darker", 14 Dec)
+    burnColor: [132, 145, 186], // colour-burn colour (r, g, b): lower = darker; blue is burned less = a cold night tint
     adaptRef: 0.35, adaptMin: 0.4, // a room darker than adaptRef (camera brightness 0..1) gets less, down to adaptMin × level
     torchRadius: 0.34,       // flashlight radius, fraction of the screen height
     torchSoft: 0.5,          // the outer half of the radius fades out
@@ -118,10 +120,14 @@ export const CONFIG = {
     minPower: 0.15,         // lifting below this power fires nothing
     overheatMs: 2500,       // holding without sliding this long cancels the shot...
     overheatLockMs: 600,    // ...and blocks the next one this long
-    aimMs: 1500,            // after the lock the shot fires by itself after this long
-    aimGain: 1.8,           // the marker moves this many times the finger's travel
+    aimMs: 1800,            // after the lock the shot fires by itself after this long
+    aimGainMin: 0.55,       // circle travel per finger pixel at the weakest shot (it cannot reach far)...
+    aimGainMax: 1.25,       // ...and at full power
+    glideOmega: 11,         // how fast the circle follows the finger (spring, rad/s)
+    glideDampMin: 0.22,     // at full power the circle slides past the target and swings...
+    glideDampMax: 1.0,      // ...at the weakest it stops exactly where the finger sends it
     spreadBasePx: 6,        // smallest spread circle (px)
-    spreadK: 0.35,          // spread grows with power × distance from the screen centre
+    spreadK: 0.2,           // spread grows with power × distance from the screen centre
     weakBelow: 0.40,        // below this power a hit does half damage
     perfectFrom: 0.95,      // a "perfect" shot: bigger effect, same damage
     cancelZone: 0.08,       // sliding into the bottom 8% of the screen and lifting = cancel

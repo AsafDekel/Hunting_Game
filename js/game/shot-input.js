@@ -1,7 +1,7 @@
 // Pointer handling for charge-and-swipe: press to charge, slide (without lifting) to aim, lift to fire.
 // States: idle → charging → aiming → idle (fire / dud / cancel), plus a short lockout after an overheat.
 // It only reports intents; the game decides what a shot hits.
-import { powerAt, aimPoint } from "./shot.js";
+import { powerAt, aimPoint, glideStep } from "./shot.js";
 
 export class ShotInput {
   /**
@@ -42,7 +42,12 @@ export class ShotInput {
     const size = this.o.size();
     const center = { x: size.w / 2, y: size.h / 2 };
     if (this.state === "charging") return { state: "charging", power: powerAt(now - this.downAt, this.o.cfg), aim: center, center };
-    if (this.state === "aiming") return { state: "aiming", power: this.power, aim: aimPoint(center, this.downPt, this.nowPt, this.o.cfg, size), center };
+    if (this.state === "aiming") {
+      const target = aimPoint(center, this.downPt, this.nowPt, this.o.cfg, size, this.power);
+      if (now > this.glideAt) { this.glide = glideStep(this.glide, target, now - this.glideAt, this.power, this.o.cfg); this.glideAt = now; }
+      const aim = { x: Math.max(8, Math.min(size.w - 8, this.glide.x)), y: Math.max(8, Math.min(size.h - 8, this.glide.y)) };
+      return { state: "aiming", power: this.power, aim, target, center };
+    }
     return { state: this.state, power: 0, aim: center, center };
   }
 
@@ -64,6 +69,9 @@ export class ShotInput {
     this.nowPt = this._pt(e);
     if (this.state === "charging" && Math.hypot(this.nowPt.x - this.downPt.x, this.nowPt.y - this.downPt.y) >= this.o.cfg.lockPx) {
       this.power = powerAt(this.o.now() - this.downAt, this.o.cfg);
+      const size = this.o.size();
+      this.glide = { x: size.w / 2, y: size.h / 2, vx: 0, vy: 0 }; // the circle starts at the centre, at rest
+      this.glideAt = this.o.now();
       this.state = "aiming";
       this.o.onLock?.(this.power);
       clearTimeout(this._timer);
@@ -88,7 +96,7 @@ export class ShotInput {
     const st = this.state;
     this._reset();
     if (cancelled || st === "idle") return;
-    if (st === "aiming" && v.aim.y > size.h * (1 - this.o.cfg.cancelZone) && this.nowPt.y > size.h * (1 - this.o.cfg.cancelZone)) return; // slid off the bottom = cancel
+    if (st === "aiming" && this.nowPt.y > size.h * (1 - this.o.cfg.cancelZone)) return; // finger slid to the bottom edge = cancel
     if (v.power < this.o.cfg.minPower) { this.o.onDud?.(); return; }
     this.o.onFire({ aim: v.aim, power: v.power });
   }

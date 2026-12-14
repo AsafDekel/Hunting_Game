@@ -38,6 +38,9 @@ async def run(dark):
         await page.click("#btn-play")
         await page.wait_for_function("window.__ft.world.oriented && window.__ft.world.brightness != null", timeout=60000)
         await page.wait_for_timeout(2500)
+        # the rifle covers the lower corners: hide it, this test measures the dark layer over the camera
+        await page.evaluate("() => { window.__ft.world.showGun(false); document.getElementById('gun-canvas').style.display = 'none'; }")
+        await page.wait_for_timeout(800)
         # the frame the models read (a canvas copy of the <video>) — must not depend on dark mode
         frame = await page.evaluate("""() => { const v = document.getElementById('game-video'), c = document.createElement('canvas');
             c.width = 64; c.height = 64; const g = c.getContext('2d'); g.drawImage(v, 0, 0, 64, 64);

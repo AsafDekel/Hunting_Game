@@ -33,10 +33,11 @@ Phone held normally. One finger. Replaces the timing bar and the hand gesture.
 | Lock | power locks when the finger has moved this far from where it went down | `shot.lockPx` | 14 px |
 | Dud | lifting below this power fires nothing (soft click) | `shot.minPower` | 0.15 |
 | Overheat | holding without sliding longer than this cancels the shot (fizzle), 0.6 s lockout | `shot.overheatMs` | 2500 ms |
-| Aim window | after lock, the shot fires by itself when this time runs out | `shot.aimMs` | 1500 ms |
-| Aim gain | marker offset from centre = gain × finger travel | `shot.aimGain` | 1.8 |
+| Aim window | after lock, the shot fires by itself when this time runs out | `shot.aimMs` | 1800 ms |
+| Aim gain | where the finger sends the circle = centre + gain(p) × finger travel; gain rises with power, so weak shots cannot reach far | `shot.aimGainMin`, `shot.aimGainMax` | 0.55 → 1.25 |
+| Glide | the circle slides toward that point like a weight on a spring (`shot.glideOmega` 11 rad/s); damping falls with power, so a strong shot overshoots and swings ("out of control"), a weak one stops where it is sent | `shot.glideDampMin`, `shot.glideDampMax` | 0.22 (p = 1) → 1.0 (p = 0) |
 | Offset `o` | marker distance from centre ÷ half the screen width (0 = centre, 1 = screen edge) | — | — |
-| Spread radius | `shot.spreadBasePx + shot.spreadK × p × o × halfWidth`; the bullet lands at a random point inside this circle around the marker | `shot.spreadBasePx`, `shot.spreadK` | 6 px, 0.35 |
+| Spread radius | `shot.spreadBasePx + shot.spreadK × p × o × halfWidth`; the bullet lands at a random point inside this circle around the marker | `shot.spreadBasePx`, `shot.spreadK` | 6 px, 0.2 |
 | Damage | weak if `p < shot.weakBelow` → 0.5; otherwise 1.0 | `shot.weakBelow` | 0.40 |
 | Perfect | `p ≥ shot.perfectFrom` and the bullet hits: louder sound, bigger impact, **no** extra damage | `shot.perfectFrom` | 0.95 |
 | Rate | minimum time between shots | `attemptCooldownMs` | 400 → 500 ms |
@@ -48,8 +49,12 @@ hits but does half damage. The circle drawn around the marker shows the current 
 trade-off is visible before lifting.
 
 Worked examples on a 390 px wide screen (half width 195): centre shot at full power → spread 6 px.
-Marker halfway to the edge (o = 0.5) at full power → 6 + 0.35×1×0.5×195 = 40 px. Same at p = 0.5 → 23 px.
-Marker at the edge at full power → 74 px (will usually miss a face).
+Marker halfway to the edge (o = 0.5) at full power → 6 + 0.2×1×0.5×195 ≈ 26 px. Same at p = 0.5 → 16 px.
+Marker at the edge at full power → 45 px. (v18, owner 14 Dec: aiming was "a little too easy" and too
+jumpy — a small slide sent the marker far. The glide replaced the fixed gain 1.8 and took part of the spread's job.)
+
+The shot is drawn as a laser beam (`CONFIG.laser`, `js/render/laser.js`): width at the muzzle 8 → 30 px with power,
+the far end 0.4 of that; it flares in 60 ms (the hit is judged then), holds 160 ms, fades in 280 ms.
 
 Damage bookkeeping: monsters and player wounds accumulate fractional damage. Two weak hits on a
 player equal one wound. Any hit on a player starts the 5 s cooldown.
@@ -161,7 +166,7 @@ can cast four times in a row limited only by the 45 s cooldown. That is the whol
 
 | Rule | Key (new) | Value |
 |---|---|---|
-| Darkness over the camera image | `dark.level`, `dark.burnColor` | 0.75 with colour-burn colour (140, 153, 191): mid-grey ≈ ⅓ as bright, white unchanged |
+| Darkness over the camera image | `dark.level`, `dark.burnColor` | 0.8 with colour-burn colour (132, 145, 186): mid-grey 61% darker in the test room (v16: 0.75 / (140, 153, 191) = 50%), white unchanged |
 | Already-dark room gets less | `dark.adaptRef`, `dark.adaptMin` | full below 0.35 camera brightness is scaled down, never under 0.4 × |
 | Flashlight radius (fraction of screen height), softness, darkness inside | `dark.torchRadius`, `dark.torchSoft`, `dark.torchCenter` | 0.34, 0.5, 0.3 |
 | Flashlight follows the aim marker by | `dark.torchFollow` | 0.35 |

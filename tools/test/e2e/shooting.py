@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """WP3: charge-and-swipe with a mouse (= pointer events). A monster is placed behind a synthetic sofa; the test
 aims at it by sliding, checks a shot is fired and damages it, and checks dud / overheat / buttons. Run from repo root."""
-import asyncio, sys
+import asyncio, base64, sys
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from smoke import ROOT, OUT, PORT, serve, fake_camera, chrome  # noqa: E402
 from occlusion import SETUP  # noqa: E402
@@ -37,7 +37,7 @@ async def main():
         m = await page.evaluate("""() => { const w = window.__ft.world, m = w.monsters[0]; m.hp = 2; m.nextTeleport = 1e15; m.nextShot = 1e15;
             const v = w.view(); const p = v.project(m.group.position.clone().setY(m.spec.topY * 0.85)); return { x: p.x, y: p.y, hp: m.hp }; }""")
         print("monster head on screen:", m)
-        # slide from a start point so that the marker (centre + 1.8 × travel) lands on the monster
+        # slide from a start point so that the circle (centre + gain × travel) lands on the monster
         # Pointer events are sent from inside the page: this machine renders slowly, and real mouse moves arrive
         # late and merged, which says nothing about the game. Timing is still real (setTimeout in the page).
         await page.evaluate("""() => { const el = document.getElementById('screen-game');
@@ -45,9 +45,11 @@ async def main():
             window.sleep = ms => new Promise(r => setTimeout(r, ms));
             window.__ft.config.shot.aimMs = 8000; }""")  # this machine is slow: no auto-fire while the test looks at the marker
         sx, sy = 195, 650
-        tx, ty = sx + (m["x"] - 195) / 1.8, sy + (m["y"] - 422) / 1.8
+        gain = await page.evaluate("window.__ft.config.shot.aimGainMax")
+        tx, ty = sx + (m["x"] - 195) / gain, sy + (m["y"] - 422) / gain
         await page.evaluate(f"""async () => {{ ptr('pointerdown', {sx}, {sy}); await sleep(1000);
             ptr('pointermove', {sx}, {sy} - 20); ptr('pointermove', {tx}, {ty}); }}""")
+        await page.wait_for_timeout(1200)  # the circle slides to where the finger sends it (and swings at full power)
         aim = await page.evaluate("window.__ft.game.shot.view()")
         print("aiming:", aim["state"], "power", round(aim["power"], 2), "marker", aim["aim"])
         if aim["state"] != "aiming" or aim["power"] < 0.9: problems.append(f"no full-power aim: {aim}")
@@ -55,12 +57,14 @@ async def main():
             await sleep(700); const k = n; n = 1e6; return k; }""")
         print("frames drawn in 0.7 s while aiming:", frames)
         # the 2D overlay canvas alone (a page screenshot can catch an older frame on this slow machine)
-        import base64
         url = await page.evaluate("document.getElementById('game-canvas').toDataURL('image/png')")
         (OUT / "shooting-aim.png").write_bytes(base64.b64decode(url.split(",", 1)[1]))
         # the impact lands exactly on the marker in this test (the spread itself is covered by unit tests)
         await page.evaluate(f"() => {{ const r = Math.random; Math.random = () => 0; try {{ ptr('pointerup', {tx}, {ty}); }} finally {{ Math.random = r; }} }}")
-        await page.wait_for_timeout(1500)
+        await page.wait_for_timeout(120)
+        beam = await page.evaluate("document.getElementById('game-canvas').toDataURL('image/png')")
+        (OUT / "shooting-laser.png").write_bytes(base64.b64decode(beam.split(",", 1)[1]))
+        await page.wait_for_timeout(1400)
         fired = await page.evaluate("window.__ft.game.shotsFired || 0")
         hp = await page.evaluate("window.__ft.world.monsters[0] ? window.__ft.world.monsters[0].hp : 0")
         print("feedback:", await page.evaluate("document.getElementById('game-feedback').textContent"), "monsters:", await page.evaluate("window.__ft.world.monsters.map(m => [m.id, m.hp])"))
