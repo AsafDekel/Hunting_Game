@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""WP3: charge-and-swipe with a mouse (= pointer events). A monster is placed behind a synthetic sofa; the test
+aims at it by sliding, checks a shot is fired and damages it, and checks dud / overheat / buttons. Run from repo root."""
+import asyncio, sys
+sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from smoke import ROOT, OUT, PORT, serve, fake_camera, chrome  # noqa: E402
+from occlusion import SETUP  # noqa: E402
+
+
+async def main():
+    from playwright.async_api import async_playwright
+    httpd, cam = serve(), fake_camera()
+    problems = []
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path=chrome(), args=["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
+                                    f"--use-file-for-fake-video-capture={cam}", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+        ctx = await b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, permissions=["camera", "geolocation"], geolocation={"latitude": 32, "longitude": 34.8})
+        page = await ctx.new_page()
+        page.on("pageerror", lambda e: problems.append("pageerror: " + str(e)))
+        stub = (ROOT / "tools/test/firebase-stub.js").read_text()
+        await page.route("**/vendor/firebase.bundle.js", lambda r: r.fulfill(body=stub, content_type="text/javascript"))
+        await page.goto(f"http://127.0.0.1:{PORT}/tools/test/seed.html"); await page.wait_for_function("window.DONE")
+        await page.goto(f"http://127.0.0.1:{PORT}/index.html?test=1")
+        await page.evaluate("""() => { DeviceOrientationEvent.requestPermission = async () => 'granted';
+          setInterval(() => window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', { alpha: 0, beta: 80, gamma: 0 })), 40); }""")
+        await page.wait_for_selector("#screen-home:not([hidden])", timeout=240000)
+        await page.click("#btn-play")
+        await page.wait_for_function("window.__ft.world.oriented && window.__ft.world.view()", timeout=60000)
+        await page.wait_for_timeout(1500)
+        await page.evaluate(SETUP)
+        await page.wait_for_function("window.__ft.world.monsters.length > 0", timeout=20000)
+        m = await page.evaluate("""() => { const w = window.__ft.world, m = w.monsters[0]; m.hp = 2; m.nextTeleport = 1e15; m.nextShot = 1e15;
+            const v = w.view(); const p = v.project(m.group.position.clone().setY(m.spec.topY * 0.85)); return { x: p.x, y: p.y, hp: m.hp }; }""")
+        print("monster head on screen:", m)
+        # slide from a start point so that the marker (centre + 1.8 × travel) lands on the monster
+        # Pointer events are sent from inside the page: this machine renders slowly, and real mouse moves arrive
+        # late and merged, which says nothing about the game. Timing is still real (setTimeout in the page).
+        await page.evaluate("""() => { const el = document.getElementById('screen-game');
+            window.ptr = (type, x, y) => el.querySelector('#game-canvas').dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, clientX: x, clientY: y }));
+            window.sleep = ms => new Promise(r => setTimeout(r, ms));
+            window.__ft.config.shot.aimMs = 8000; }""")  # this machine is slow: no auto-fire while the test looks at the marker
+        sx, sy = 195, 650
+        tx, ty = sx + (m["x"] - 195) / 1.8, sy + (m["y"] - 422) / 1.8
+        await page.evaluate(f"""async () => {{ ptr('pointerdown', {sx}, {sy}); await sleep(1000);
+            ptr('pointermove', {sx}, {sy} - 20); ptr('pointermove', {tx}, {ty}); }}""")
+        aim = await page.evaluate("window.__ft.game.shot.view()")
+        print("aiming:", aim["state"], "power", round(aim["power"], 2), "marker", aim["aim"])
+        if aim["state"] != "aiming" or aim["power"] < 0.9: problems.append(f"no full-power aim: {aim}")
+        frames = await page.evaluate("""async () => { let n = 0; const f = () => { n++; if (n < 1e6) requestAnimationFrame(f); }; requestAnimationFrame(f);
+            await sleep(700); const k = n; n = 1e6; return k; }""")
+        print("frames drawn in 0.7 s while aiming:", frames)
+        # the 2D overlay canvas alone (a page screenshot can catch an older frame on this slow machine)
+        import base64
+        url = await page.evaluate("document.getElementById('game-canvas').toDataURL('image/png')")
+        (OUT / "shooting-aim.png").write_bytes(base64.b64decode(url.split(",", 1)[1]))
+        # the impact lands exactly on the marker in this test (the spread itself is covered by unit tests)
+        await page.evaluate(f"() => {{ const r = Math.random; Math.random = () => 0; try {{ ptr('pointerup', {tx}, {ty}); }} finally {{ Math.random = r; }} }}")
+        await page.wait_for_timeout(1500)
+        fired = await page.evaluate("window.__ft.game.shotsFired || 0")
+        hp = await page.evaluate("window.__ft.world.monsters[0] ? window.__ft.world.monsters[0].hp : 0")
+        print("feedback:", await page.evaluate("document.getElementById('game-feedback').textContent"), "monsters:", await page.evaluate("window.__ft.world.monsters.map(m => [m.id, m.hp])"))
+        print("shots fired:", fired, "monster hp:", hp, "(was", m["hp"], ")")
+        if fired != 1: problems.append(f"expected one shot, got {fired}")
+        if not hp < m["hp"]: problems.append(f"aimed shot did not damage the monster (hp {hp})")
+        # two weak hits (0.5) kill a 1-hp monster, one does not
+        weak = await page.evaluate("""() => { const w = window.__ft.world, m = w.monsters[0]; if (!m) return null; m.hp = 1;
+            const a = w.damage(m, performance.now(), 0.5).killed, b = w.damage(m, performance.now(), 0.5).killed; return [a, b]; }""")
+        print("weak hits killed:", weak)
+        if weak != [False, True]: problems.append(f"weak damage wrong: {weak}")
+        # a 0 ms tap: nothing fired
+        await page.evaluate("async () => { await sleep(600); ptr('pointerdown', 200, 600); ptr('pointerup', 200, 600); }")
+        if await page.evaluate("window.__ft.game.shotsFired || 0") != fired: problems.append("a quick tap fired a shot")
+        # overheat: hold 3 s without moving → cancelled, nothing fired
+        st = await page.evaluate("async () => { await sleep(600); ptr('pointerdown', 200, 600); await sleep(3000); const s = window.__ft.game.shot.state; ptr('pointerup', 200, 600); return s; }")
+        if st != "idle": problems.append(f"no overheat after 3 s (state {st})")
+        if await page.evaluate("window.__ft.game.shotsFired || 0") != fired: problems.append("overheat still fired")
+        # slide off the bottom = cancel
+        await page.evaluate("async () => { await sleep(800); ptr('pointerdown', 200, 600); await sleep(500); ptr('pointermove', 200, 840); ptr('pointerup', 200, 840); }")
+        if await page.evaluate("window.__ft.game.shotsFired || 0") != fired: problems.append("sliding off the bottom still fired")
+        # pressing a button must not start charging
+        st = await page.evaluate("""async () => { await sleep(800); const b = document.getElementById('btn-exit'); const r = b.getBoundingClientRect();
+            b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 9, clientX: r.x + 5, clientY: r.y + 5 }));
+            const s = window.__ft.game.shot.state; b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 9 })); return s; }""")
+        if st != "idle": problems.append("pressing a button started charging")
+        await b.close()
+    httpd.shutdown()
+    print("PASS" if not problems else "FAIL " + "; ".join(problems))
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

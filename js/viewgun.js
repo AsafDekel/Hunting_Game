@@ -234,7 +234,10 @@ export class ViewGun {
   }
 
   fire(now) { this.shotAt = now; }
-  setCharge(on) { this.chargeTarget = on ? 1 : 0; }
+  /** 0..1 (charge-and-swipe power), or a boolean. */
+  setCharge(v) { this.chargeTarget = typeof v === "number" ? v : v ? 1 : 0; }
+  /** Turn a little toward the aim marker: x, y in −1..1 of the half screen. */
+  setAim(x, y) { this.aimX = x; this.aimY = y; }
   setLock(lock) { this.lock = lock; }
   step() { this.stepEnergy = Math.min(1, this.stepEnergy + 0.5); }
 
@@ -272,7 +275,9 @@ export class ViewGun {
       this.rest.y + breathe - Math.abs(Math.cos(this.stepPhase)) * 0.005 * walk + this.swayY * 0.08 - this.charge * 0.004,
       this.rest.z + k * 0.035
     );
-    h.rotation.set(this.base.x + k * 0.32 + this.swayY * 0.5, this.base.y + this.swayX * 0.6, this.base.z + Math.sin(this.stepPhase * 0.5) * 0.015 * walk);
+    this._ax = (this._ax || 0) + ((this.aimX || 0) - (this._ax || 0)) * 0.2;
+    this._ay = (this._ay || 0) + ((this.aimY || 0) - (this._ay || 0)) * 0.2;
+    h.rotation.set(this.base.x + k * 0.32 + this.swayY * 0.5 - this._ay * 0.14, this.base.y + this.swayX * 0.6 - this._ax * 0.21, this.base.z + Math.sin(this.stepPhase * 0.5) * 0.015 * walk);
     this.slide.position.x = -k * 0.022;
 
     const flash = since >= 0 && since < 0.07 ? 1 - since / 0.07 : 0;

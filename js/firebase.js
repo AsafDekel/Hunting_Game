@@ -178,7 +178,7 @@ export function listenForHits(uid, onHit) {
       if (ch.type === "added") {
         const d = ch.doc.data();
         const at = typeof d.at === "number" ? d.at : d.createdAt && d.createdAt.toMillis ? d.createdAt.toMillis() : 0;
-        onHit({ id: ch.doc.id, shooterName: d.shooterName || "מישהו", kind: d.kind || "player-kill", at });
+        onHit({ id: ch.doc.id, shooterName: d.shooterName || "מישהו", kind: d.kind || "player-kill", at, damage: typeof d.damage === "number" ? d.damage : 1 });
       }
     });
   }, err => console.error("hits listener", err));

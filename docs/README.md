@@ -24,7 +24,7 @@ Update the Status column when you finish (and only then). Allowed values: `not s
 | WP0 | Foundations: tests in the repo, device probe, debug overlay, clean-up | (enables the rest) | — | done (version 12). Deviation: no rendered synthetic room (0.3); WP1/WP2 tests build synthetic masks in code instead. Depth model added early. |
 | WP1 | Occlusion without repainting the camera image | 1: the bed looked "virtual and pixelated" | WP0 | done (version 13) |
 | WP2 | Scene understanding and placement: place only where there is really room | 2 and 4: monster "inside" the bed; props in wrong places | WP0, WP1 | tier A done + B1 (scans) + B3 open floor/crate (version 13). Not done: B2 depth mesh as occluder, B3 over/side spots *from* depth edges, `on` pose. See "As built" in WP2. |
-| WP3 | Shooting: charge and swipe | 3: replace the hand gesture | WP0 | not started |
+| WP3 | Shooting: charge and swipe | 3: replace the hand gesture | WP0 | done v14 |
 | WP4 | Atmosphere: dark world, flashlight, light pools | 5: darker screen, lights | WP0 (light pools need WP2 tier B) | not started |
 | WP5 | Progression: XP, levels, health, mana, first spell | 6: levels and "Invulnerable" | WP0 | not started |
 

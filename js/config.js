@@ -17,7 +17,7 @@ export const firebaseConfig = {
 //    different photos scored 0.51–0.89, different people at most 0.16.
 // =====================================================================
 // Shown on the home screen. Bump on every release players can notice (see CLAUDE.md).
-export const VERSION = 13;
+export const VERSION = 14;
 
 export const CONFIG = {
   // --- recognition ---
@@ -80,11 +80,23 @@ export const CONFIG = {
   npcSameDirectionDeg: 6,     // an NPC killed in (almost) the same direction counts as the same one
   ignoreZoneDeg: 7,           // spots the player marked as a screen/picture are ignored in this radius
 
-  // --- shooting: timing bar ---
-  timingZoneWidth: 0.10,   // green part of the bar (0.10 = 10%)
-  timingSweepMs: 800,      // time for the marker to cross the bar once
-  timingTimeoutMs: 2600,
-  attemptCooldownMs: 400,
+  attemptCooldownMs: 500,  // minimum time between two shots
+  // --- shooting: press to charge, slide to aim, lift to fire (docs/03-game-design.md §2)
+  shot: {
+    chargeMs: 900,          // holding still this long = full power
+    lockPx: 14,             // the finger moved this far: power is locked, aiming starts
+    minPower: 0.15,         // lifting below this power fires nothing
+    overheatMs: 2500,       // holding without sliding this long cancels the shot...
+    overheatLockMs: 600,    // ...and blocks the next one this long
+    aimMs: 1500,            // after the lock the shot fires by itself after this long
+    aimGain: 1.8,           // the marker moves this many times the finger's travel
+    spreadBasePx: 6,        // smallest spread circle (px)
+    spreadK: 0.35,          // spread grows with power × distance from the screen centre
+    weakBelow: 0.40,        // below this power a hit does half damage
+    perfectFrom: 0.95,      // a "perfect" shot: bigger effect, same damage
+    cancelZone: 0.08,       // sliding into the bottom 8% of the screen and lifting = cancel
+    tagTapMs: 200           // a quick tap on an NPC tag opens "is this a screen?" instead of shooting
+  },
 
   // --- AR world ---
   cameraVfovDeg: 68,          // iPhone main camera, portrait video
@@ -93,23 +105,6 @@ export const CONFIG = {
   sittingHeight: 1.0,
   videoLatencyMs: 50,         // camera preview delay; the 3D world is delayed to match
   fastTurnDegPerSec: 70,      // pause face scanning while the phone turns faster than this
-  // --- finger-gun aiming (MediaPipe Hands)
-  handModelComplexity: 1,   // 0 = faster/less accurate, 1 = full model
-  handFps: 15,
-  handIndexMin: 1.05,       // index tip this much farther from the wrist than its middle joint = straight
-  handCurledMax: 0.95,      // other fingers below this = curled
-  thumbUp: 0.5,             // 3D thumb-tip → index middle joint, ÷ hand size: above = thumb up (armed)
-  thumbDown: 0.44,          // below = folded
-  thumbDeep: 0.36,          // this deep fires at once (no 2nd frame needed)
-  handStillSpeed: 2.2,      // hand moving faster than this (hand sizes / s) can't fire
-  thumbDropRatio: 0.78,     // ...and at least 22% lower than where the thumb was when armed
-  handShotCooldownMs: 700,
-  aimBackMs: 180,           // shoot where you aimed this long before the thumb moved
-  aimSmoothing: 0.55,       // 1 = raw hand, lower = steadier aim
-  handLockHoldMs: 250,      // keep the locked target this long when the aim slips off it
-  handLostMs: 1200,         // no hand for this long → crosshair + fire button come back
-  recoilDeg: 9,
-  recoilMs: 320,
   // --- monsters fight back
   monsterFirstShotMs: [6000, 9000],
   monsterShotMs: [10000, 16000],    // time between shots of one monster

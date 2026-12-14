@@ -1308,12 +1308,12 @@ export class World3D {
   }
 
   /** Damage a monster: {killed, pan, x, y} (screen position for effects). */
-  damage(m, now) {
-    m.hp -= 1;
+  damage(m, now, amount = 1) {
+    m.hp -= amount;
     m.hurtAt = now;
     const s = this._toScreen(m.group.position.clone().setY(m.height * 0.55));
     const pan = Math.max(-1, Math.min(1, (s.x - this._w / 2) / (this._w / 2)));
-    if (m.hp <= 0 && !m.dying) {
+    if (m.hp <= 1e-6 && !m.dying) {
       m.dying = now;
       this._puff(m.group.position.clone().setY(m.height * 0.5), m.puffColor);
       this.lastKillYaw = m.yaw;

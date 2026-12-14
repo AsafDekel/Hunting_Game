@@ -107,3 +107,18 @@ hit on a player or NPC); the world has rotation only, so a remembered target dir
 the player steps; and switching the phone between "look" and "tray" every shot breaks play.
 It could work later for **monsters only** as a special weapon (a "mortar": the monster's last seen direction
 and distance are known; swipe direction is compared with it using the compass heading). Do not build it in this package.
+
+## As built (version 14)
+
+- `js/game/shot.js` (pure math) and `js/game/shot-input.js` (pointer state machine on `#screen-game`), wired in
+  `app.js` (`startShotInput`, `shotFired`, `drawShotUI`). `CONFIG.shot` holds every number.
+- Damage plumbing: `resolveShot(target, {damage})`, `world.damage(m, now, amount)`, player wounds add up
+  (`game.wounds[id].damage`), the hit record carries `damage`, the victim loses `max(1, round(playerHitDamage × damage))` until WP5.
+- Removed: `js/hand.js`, `vendor/mphands/`, the timing bar, fire button, crosshair element, aim-mode chip and their config keys. `CACHE` is `facetag-assets-v14`.
+- The sound named `timingFail` is reused for overheat (only its name mentions timing).
+- Tests: `tools/test/unit/shot.test.mjs` (7 tests: power, spread examples, disc, boundaries, input state machine);
+  `tools/test/e2e/shooting.py` (aimed full-power shot hits a monster behind the test sofa, quick tap, overheat,
+  slide-off cancel, two weak hits kill a 1-hp monster, HUD buttons never charge; saves `out/shooting-aim.png`).
+  The e2e sends pointer events from inside the page because the test machine draws ~3 frames a second and real
+  mouse moves arrive merged and late.
+- Not done: owner check on a real iPhone (§7 last box).

@@ -51,7 +51,7 @@ export class Bullets {
     ctx.lineCap = "round";
 
     for (const b of [...this.list]) {
-      const p = Math.min(1, (now - b.born) / b.dur);
+      const p = Math.min(1, Math.max(0, (now - b.born) / b.dur)); // the frame time can be a little older than "born"
       const e = 1 - Math.pow(1 - p, 1.6); // fast start, slows a little (feels like depth)
       const x = b.from.x + (b.to.x - b.from.x) * e;
       const y = b.from.y + (b.to.y - b.from.y) * e;
@@ -92,7 +92,7 @@ export class Bullets {
     }
 
     for (const s of [...this.bursts]) {
-      const p = (now - s.born) / s.dur;
+      const p = Math.max(0, (now - s.born) / s.dur);
       if (p >= 1) { this.bursts = this.bursts.filter(o => o !== s); continue; }
       const t = (now - s.born) / 1000;
       const fade = 1 - p;
