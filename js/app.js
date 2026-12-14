@@ -833,7 +833,7 @@ async function startGame() {
   atmosphere.setEnabled(darkWanted());
   world.setDark(darkWanted());
   sceneModel.invalidate(performance.now()); // a new game: nothing known about this room yet
-  game.monsterTimer = setInterval(() => { syncMonsters(false); tickLife(); placeProps(); renderProgress(); }, 1000);
+  game.monsterTimer = setInterval(() => { syncMonsters(false); tickLife(); renderProgress(); }, 1000);
   depth.start();                                   // in the background; the game works without it
   game.scanTimer = setInterval(depthTick, 250);
   resizeCanvas();
@@ -1149,15 +1149,16 @@ function renderLoop() {
   // aim: the marker while aiming, else the screen centre; the pistol shows whether the target can be hit
   const sv = game.shot ? game.shot.view(now) : null;
   world.showGun($("floor-calib").hidden);
-  const target = targetUnderCrosshair(sv && sv.state === "aiming" ? sv.aim : undefined);
+  // the lock colour always reports the screen centre: the hidden aim point is never shown (the player learns the swing)
+  const target = targetUnderCrosshair();
   const good = target && shootable(target);
   if (world.gun) {
     world.gun.setLock(target ? (good ? "good" : "bad") : null);
     world.gun.setCharge(sv ? sv.power : 0);
-    world.gun.setAim(sv && sv.state === "aiming" ? (sv.aim.x - g.dw / 2) / (g.dw / 2) : 0, sv && sv.state === "aiming" ? (sv.aim.y - g.dh / 2) / (g.dh / 2) : 0);
+    world.gun.setAim(0, 0);
   }
   drawShotUI(ctx, g, sv, target, good);
-  const torchAt = sv && sv.state === "aiming" ? sv.aim : null;
+  const torchAt = null;
   atmosphere.update(now, { w: g.dw, h: g.dh, brightness: world.brightness, aim: torchAt });
   if (atmosphere.on) world.aimTorch(atmosphere.tx, atmosphere.ty, CONFIG.dark.torchRadius);
   game.lasers?.draw(ctx, now);
@@ -1232,6 +1233,7 @@ function startShotInput() {
     onLock: () => play("lock"),
     onDud: () => play("cooldown"),
     onOverheat: () => { play("timingFail"); showFeedback("התחמם! החלק לכיוון כדי לירות", "miss"); },
+    onFizzle: () => { play("timingFail"); showFeedback("החזקת יותר מדי, שחרר מהר יותר", "miss"); },
     onFire: shotFired
   });
 }
@@ -1275,31 +1277,12 @@ function drawShotUI(ctx, g, sv, target, good) {
     ctx.beginPath(); ctx.arc(c.x, c.y, 26, 0, Math.PI * 2); ctx.stroke();
     ctx.strokeStyle = full ? `rgba(255,${200 + Math.sin(performance.now() / 60) * 55},80,1)` : "rgba(120,230,255,0.95)";
     ctx.beginPath(); ctx.arc(c.x, c.y, 26, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * sv.power); ctx.stroke();
-    if (sv.state === "aiming") {
-      const size = { w: g.dw, h: g.dh };
-      const r = spreadPx(sv.power, offsetOf(sv.aim, c, size), size, CONFIG.shot);
-      // a thin aiming laser from the muzzle to the circle
-      const m = world.gun?.visible ? world.gun.muzzleScreen(g.dw, g.dh) : { x: c.x, y: g.dh };
-      const grad = ctx.createLinearGradient(m.x, m.y, sv.aim.x, sv.aim.y);
-      grad.addColorStop(0, `rgba(${color},0.15)`); grad.addColorStop(1, `rgba(${color},0.8)`);
-      ctx.strokeStyle = grad; ctx.lineWidth = 1.5 + sv.power;
-      ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.lineTo(sv.aim.x, sv.aim.y); ctx.stroke();
-      // where the finger is sending the circle (it slides there, and past it when the shot is strong)
-      if (sv.target) {
-        ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 1.5; ctx.setLineDash([3, 4]);
-        ctx.beginPath(); ctx.arc(sv.target.x, sv.target.y, 7, 0, Math.PI * 2); ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      ctx.strokeStyle = `rgba(${color},0.9)`; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(sv.aim.x, sv.aim.y, Math.max(8, r), 0, Math.PI * 2); ctx.stroke();
-      ctx.fillStyle = `rgba(${color},1)`;
-      ctx.beginPath(); ctx.arc(sv.aim.x, sv.aim.y, 4, 0, Math.PI * 2); ctx.fill();
-    }
+    // after the slide starts nothing shows where the shot will land: the player learns when to let go
   }
   if (!localStorage.getItem("facetag:shotHintDone")) {
     ctx.font = "bold 15px -apple-system, sans-serif"; ctx.textAlign = "center";
-    ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillText("החזק לטעינה · החלק לכיוון · שחרר לירי", c.x + 1, g.dh - 129);
-    ctx.fillStyle = "white"; ctx.fillText("החזק לטעינה · החלק לכיוון · שחרר לירי", c.x, g.dh - 130);
+    ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillText("החזק לטעינה · החלק לכיוון · שחרר בזמן", c.x + 1, g.dh - 129);
+    ctx.fillStyle = "white"; ctx.fillText("החזק לטעינה · החלק לכיוון · שחרר בזמן", c.x, g.dh - 130);
   }
   ctx.restore();
 }
@@ -1466,12 +1449,6 @@ async function depthTick() {
   if (scan && agree.ok && game.running && scan.at > sceneModel.invalidatedAt) sceneModel.addScan(scan);
   debug.set("depth", { provider: depth.provider, ms: depth.medianMs(), scans: sceneModel.scans.length, lastQuality: scan ? +scan.quality.toFixed(2) : null,
     scaleError: agree?.error != null ? +agree.error.toFixed(2) : null, rejected: scan ? !agree.ok : "no floor", off: depth.disabled });
-}
-
-/** Plants and other props: only on floor a depth scan confirmed, a few at a time. */
-function placeProps() {
-  if (!game.running || !sceneModel.scans.length) return;
-  if ((world.props || []).length < CONFIG.props.max) world.placeProp(performance.now());
 }
 
 /** Walking: directions to furniture are no longer right, so the scene starts over (monsters re-place). */

@@ -16,7 +16,7 @@ js/yolo-worker.js   YOLOv8n-seg: persons, screens, furniture + silhouette masks,
 js/align.js         5-point face alignment
 js/signature.js     face signature: samples, similarity, encode/decode
 js/tracker.js       PersonTracker: who is a player / NPC / self, sticky identity per track
-js/world3d.js       1,400 lines: three.js world, gyro camera, monsters, props, orbs, loot, furniture anchors
+js/world3d.js       1,400 lines: three.js world, gyro camera, monsters (no props since v19), orbs, loot
 js/viewgun.js       first-person pistol on its own canvas
 js/bullets.js       2D bullet and impact effects
 js/effects.js       2D splatter and floating text
@@ -41,7 +41,7 @@ firestore.rules, firebase.json, .github/workflows/deploy-rules.yml   rules and t
 | Element | Content |
 |---|---|
 | `#game-video` | Back camera, `object-fit: cover` |
-| `#world-canvas` | three.js: monsters, props, orbs, shadows (transparent background) |
+| `#world-canvas` | three.js: monsters, orbs, shadows (transparent background) |
 | `#gun-canvas` | The pistol (separate three.js renderer) |
 | `#game-canvas` | 2D: tags over people, bullets, effects |
 | DOM | HUD, health, feedback, death overlay, floor calibration, buttons |

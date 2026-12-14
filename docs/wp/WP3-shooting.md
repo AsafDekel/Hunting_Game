@@ -132,3 +132,12 @@ and distance are known; swipe direction is compared with it using the compass he
   runs from the muzzle to the circle while aiming.
 - New rifle and gloved hands in `js/viewgun.js` with generated surface maps (`js/render/surface-maps.js`);
   `tools/test/gun.html` renders it alone for screenshots (`?charge=&lock=&shot=&laser=`).
+
+## Changed in version 19 (owner's feedback, 14 Dec)
+
+- The aim point is hidden after the slide; the lock colour and the gun always refer to the screen centre.
+- `glideKickFor` (a push along the slide at lock), `reachFor` (weak shots cannot go far), squared damping curve,
+  `aimMs` 1000 and the shot is lost (`onFizzle`) when the player holds past it. `weakBelow` 0.6.
+- Tuned with `tools/sim/aim.mjs` (numbers in `03-game-design.md` §2).
+- New laser rifle without hands; it follows the phone's tilt and roll (`ViewGun.update`, `pitch`/`roll`).
+- Virtual props (plants, crates, barrels, the crate cover for monsters) were removed from `world3d.js`.

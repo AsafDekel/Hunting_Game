@@ -1,7 +1,7 @@
 // Pointer handling for charge-and-swipe: press to charge, slide (without lifting) to aim, lift to fire.
 // States: idle → charging → aiming → idle (fire / dud / cancel), plus a short lockout after an overheat.
 // It only reports intents; the game decides what a shot hits.
-import { powerAt, aimPoint, glideStep } from "./shot.js";
+import { powerAt, aimPoint, glideStep, glideKickFor } from "./shot.js";
 
 export class ShotInput {
   /**
@@ -70,12 +70,16 @@ export class ShotInput {
     if (this.state === "charging" && Math.hypot(this.nowPt.x - this.downPt.x, this.nowPt.y - this.downPt.y) >= this.o.cfg.lockPx) {
       this.power = powerAt(this.o.now() - this.downAt, this.o.cfg);
       const size = this.o.size();
-      this.glide = { x: size.w / 2, y: size.h / 2, vx: 0, vy: 0 }; // the circle starts at the centre, at rest
+      // the hidden aim point starts at the centre with a push along the slide: it swings past the target and back,
+      // and the player must learn when to let go (nothing on screen shows where it is)
+      const dx = this.nowPt.x - this.downPt.x, dy = this.nowPt.y - this.downPt.y, dl = Math.hypot(dx, dy) || 1;
+      const kick = glideKickFor(this.power, this.o.cfg);
+      this.glide = { x: size.w / 2, y: size.h / 2, vx: dx / dl * kick, vy: dy / dl * kick };
       this.glideAt = this.o.now();
       this.state = "aiming";
       this.o.onLock?.(this.power);
       clearTimeout(this._timer);
-      this._timer = setTimeout(() => this._release(false), this.o.cfg.aimMs); // fires by itself when aiming too long
+      this._timer = setTimeout(() => this._fizzle(), this.o.cfg.aimMs); // held too long after the slide: the shot is lost
     }
   }
 
@@ -99,6 +103,13 @@ export class ShotInput {
     if (st === "aiming" && this.nowPt.y > size.h * (1 - this.o.cfg.cancelZone)) return; // finger slid to the bottom edge = cancel
     if (v.power < this.o.cfg.minPower) { this.o.onDud?.(); return; }
     this.o.onFire({ aim: v.aim, power: v.power });
+  }
+
+  _fizzle() {
+    if (this.state !== "aiming") return;
+    this._reset();
+    this.lockoutUntil = this.o.now() + this.o.cfg.overheatLockMs;
+    this.o.onFizzle?.();
   }
 
   _overheat() {

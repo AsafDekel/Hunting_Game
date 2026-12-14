@@ -9,8 +9,7 @@
 //    latency, so objects move together with the video instead of ahead of / behind it.
 //  - Objects cast soft shadows onto an invisible "shadow catcher" floor and get contact
 //    shadows, and the scene lighting follows the brightness/colour of the camera image.
-//  - Props stand in small clusters around you (not everywhere) and fade out when a person
-//    stands in front of them. Walking around is not tracked (that needs the native app).
+//  - Only monsters: no virtual props. Walking around is not tracked (that needs the native app).
 
 import * as THREE from "../vendor/three.bundle.js";
 import { ViewGun } from "./viewgun.js";
@@ -37,33 +36,6 @@ function canvasTexture(w, h, draw) {
 let _tex = null;
 function textures() {
   if (_tex) return _tex;
-  const wood = canvasTexture(256, 256, (g, w, h) => {
-    g.fillStyle = "#9a6a3a"; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 5; i++) {
-      const y = (i * h) / 5;
-      g.fillStyle = i % 2 ? "#a8743f" : "#8f5f33";
-      g.fillRect(0, y + 2, w, h / 5 - 4);
-      g.strokeStyle = "rgba(60,30,10,0.35)";
-      for (let k = 0; k < 6; k++) {
-        g.beginPath();
-        const yy = y + 6 + Math.random() * (h / 5 - 12);
-        g.moveTo(0, yy);
-        g.bezierCurveTo(w * 0.3, yy + rand(-4, 4), w * 0.6, yy + rand(-4, 4), w, yy + rand(-3, 3));
-        g.stroke();
-      }
-    }
-    g.strokeStyle = "#5b3a1c"; g.lineWidth = 18; g.strokeRect(9, 9, w - 18, h - 18);
-    g.lineWidth = 16; g.beginPath(); g.moveTo(16, h - 16); g.lineTo(w - 16, 16); g.stroke();
-    g.fillStyle = "#3b3b3b";
-    for (const [x, y] of [[18, 18], [w - 18, 18], [18, h - 18], [w - 18, h - 18]]) { g.beginPath(); g.arc(x, y, 4, 0, TAU); g.fill(); }
-  });
-  const hazard = canvasTexture(256, 128, (g, w, h) => {
-    g.fillStyle = "#e3b505"; g.fillRect(0, 0, w, h);
-    g.fillStyle = "#1d1d1d";
-    for (let x = -h; x < w; x += 36) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 18, 0); g.lineTo(x + 18 + h, h); g.lineTo(x + h, h); g.fill(); }
-    g.fillStyle = "#e3b505"; g.fillRect(w * 0.3, h * 0.22, w * 0.4, h * 0.56);
-    g.fillStyle = "#1d1d1d"; g.font = "bold 54px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("☢", w / 2, h / 2 + 3);
-  });
   const contact = canvasTexture(128, 128, (g, w, h) => {
     const grd = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
     grd.addColorStop(0, "rgba(0,0,0,0.55)"); grd.addColorStop(0.6, "rgba(0,0,0,0.18)"); grd.addColorStop(1, "rgba(0,0,0,0)");
@@ -74,7 +46,7 @@ function textures() {
     g.beginPath(); g.arc(w / 2, h / 2, w / 2 - 14, 0, TAU); g.stroke();
     g.lineWidth = 4; g.beginPath(); g.arc(w / 2, h / 2, w / 4, 0, TAU); g.stroke();
   });
-  _tex = { wood, hazard, contact, ring };
+  _tex = { contact, ring };
   return _tex;
 }
 
@@ -106,234 +78,6 @@ function wobble(geo, amount, seed = Math.random() * 10) {
   geo.computeVertexNormals();
   return geo;
 }
-
-// ---------------------------------------------------------------- props
-
-function makeFern() {
-  const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.55 });
-  const leaves = [];
-  const n = 9;
-  for (let i = 0; i < n; i++) {
-    const len = rand(0.45, 0.75), wid = rand(0.07, 0.11), seg = 14;
-    const pos = [], col = [], idx = [];
-    const c0 = new THREE.Color("#1f5a2a"), c1 = new THREE.Color(pick(["#5fbf4a", "#7fd35b", "#4caf50"]));
-    for (let s = 0; s <= seg; s++) {
-      const t = s / seg;
-      const w = wid * Math.sin(Math.PI * Math.min(1, t * 1.15)) * (1 - t * 0.3);
-      const y = Math.sin(t * Math.PI * 0.55) * len * 0.75;
-      const z = t * len * 0.85;
-      const droop = t * t * len * 0.35;
-      pos.push(-w, y - droop, z, w, y - droop, z, 0, y - droop + w * 0.25, z);
-      const c = c0.clone().lerp(c1, t);
-      for (let k = 0; k < 3; k++) col.push(c.r, c.g, c.b);
-      if (s < seg) {
-        const a = s * 3, b = a + 3;
-        idx.push(a, a + 2, b + 2, a, b + 2, b, a + 2, a + 1, b + 1, a + 2, b + 1, b + 2);
-      }
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
-    geo.setIndex(idx);
-    geo.computeVertexNormals();
-    const leaf = new THREE.Mesh(geo, mat);
-    const pivot = new THREE.Group();
-    pivot.rotation.y = (i / n) * TAU + rand(-0.2, 0.2);
-    pivot.rotation.x = -rand(0.15, 0.45);
-    pivot.add(leaf);
-    g.add(pivot);
-    leaves.push({ pivot, base: pivot.rotation.x, phase: Math.random() * 10 });
-  }
-  g.add(contactShadow(0.55));
-  g.userData.animate = t => { for (const l of leaves) l.pivot.rotation.x = l.base + Math.sin(t * 1.4 + l.phase) * 0.05; };
-  return shade(g);
-}
-
-function makeGlowFlowers() {
-  const g = new THREE.Group();
-  const bulbs = [];
-  const [main, light] = pick([["#ff2fb9", "#ff9be0"], ["#18c8ff", "#a9ecff"], ["#ff8a1f", "#ffd29a"]]);
-  const stemMat = new THREE.MeshStandardMaterial({ color: "#2f7d3a", roughness: 0.55 });
-  const leafMat = new THREE.MeshStandardMaterial({ color: "#3f9b46", roughness: 0.5, side: THREE.DoubleSide });
-  const petalMat = new THREE.MeshPhysicalMaterial({ color: main, roughness: 0.35, sheen: 0.8, sheenColor: new THREE.Color(light), side: THREE.DoubleSide });
-  for (let i = 0; i < 3; i++) {
-    const h = rand(0.35, 0.6);
-    const ox = (i - 1) * 0.16 + rand(-0.04, 0.04), oz = rand(-0.12, 0.12);
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(ox, 0, oz), new THREE.Vector3(ox + rand(-0.03, 0.03), h * 0.5, oz),
-      new THREE.Vector3(ox + rand(-0.06, 0.06), h, oz + rand(-0.05, 0.05))
-    ]);
-    g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.018, 8), stemMat));
-    const top = curve.getPoint(1);
-    // cup of petals
-    for (let k = 0; k < 6; k++) {
-      const petal = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 10, 0, TAU, 0, Math.PI / 2), petalMat);
-      petal.scale.set(0.55, 1.1, 0.25);
-      const pivot = new THREE.Group();
-      pivot.position.copy(top);
-      pivot.rotation.y = (k / 6) * TAU;
-      petal.position.set(0, 0.0, 0.035);
-      petal.rotation.x = 0.55;
-      pivot.add(petal);
-      g.add(pivot);
-    }
-    const bulbMat = new THREE.MeshStandardMaterial({ color: light, emissive: main, emissiveIntensity: 2.2, roughness: 0.25 });
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.035, 20, 14), bulbMat);
-    bulb.position.copy(top).add(new THREE.Vector3(0, 0.02, 0));
-    g.add(bulb);
-    bulbs.push({ mat: bulbMat, phase: Math.random() * 10 });
-    // a leaf on the stem
-    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), leafMat);
-    leaf.scale.set(1.4, 0.12, 0.5);
-    leaf.position.set(ox + 0.06, h * 0.35, oz);
-    leaf.rotation.z = 0.5;
-    g.add(leaf);
-  }
-  g.add(contactShadow(0.35));
-  g.userData.animate = t => { for (const b of bulbs) b.mat.emissiveIntensity = 1.6 + Math.sin(t * 2.2 + b.phase) * 0.8; };
-  return shade(g);
-}
-
-function makeMushrooms() {
-  const g = new THREE.Group();
-  const capMat = new THREE.MeshPhysicalMaterial({ color: pick(["#d8262e", "#c2185b", "#e65100"]), roughness: 0.35, clearcoat: 0.6, clearcoatRoughness: 0.3 });
-  const stemMat = new THREE.MeshStandardMaterial({ color: "#efe3c8", roughness: 0.8 });
-  const dotMat = new THREE.MeshStandardMaterial({ color: "#fffaf0", roughness: 0.7 });
-  const n = 2 + Math.floor(Math.random() * 2);
-  for (let i = 0; i < n; i++) {
-    const s = rand(0.6, 1.1);
-    const m = new THREE.Group();
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035 * s, 0.05 * s, 0.22 * s, 16), stemMat);
-    stem.position.y = 0.11 * s;
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.13 * s, 32, 16, 0, TAU, 0, Math.PI / 2), capMat);
-    cap.scale.y = 0.75;
-    cap.position.y = 0.21 * s;
-    m.add(stem, cap);
-    for (let k = 0; k < 7; k++) {
-      const a = Math.random() * TAU, el = rand(0.25, 1.2);
-      const d = new THREE.Mesh(new THREE.SphereGeometry(0.018 * s, 8, 6), dotMat);
-      d.position.set(Math.cos(a) * Math.cos(el) * 0.13 * s, 0.21 * s + Math.sin(el) * 0.13 * s * 0.75, Math.sin(a) * Math.cos(el) * 0.13 * s);
-      d.scale.y = 0.4;
-      d.lookAt(d.position.clone().multiplyScalar(2));
-      m.add(d);
-    }
-    m.position.set(rand(-0.15, 0.15), 0, rand(-0.15, 0.15));
-    m.rotation.z = rand(-0.12, 0.12);
-    g.add(m);
-  }
-  g.add(contactShadow(0.3));
-  return shade(g);
-}
-
-function makeCrystals() {
-  const g = new THREE.Group();
-  const color = pick(["#9b5cff", "#4fd1ff", "#ff5fa2"]);
-  const mat = new THREE.MeshPhysicalMaterial({
-    color, roughness: 0.08, metalness: 0.1, clearcoat: 1, iridescence: 0.7, iridescenceIOR: 1.6,
-    emissive: color, emissiveIntensity: 0.35, transparent: true, opacity: 0.9, flatShading: true
-  });
-  const shards = [];
-  for (let i = 0; i < 6; i++) {
-    const h = rand(0.18, 0.5), r = rand(0.035, 0.07);
-    const shard = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.1, h, 6), mat);
-    body.position.y = h / 2;
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(r, r * 2.2, 6), mat);
-    tip.position.y = h + r * 1.1;
-    shard.add(body, tip);
-    shard.position.set(rand(-0.12, 0.12), 0, rand(-0.12, 0.12));
-    shard.rotation.set(rand(-0.45, 0.45), Math.random() * TAU, rand(-0.45, 0.45));
-    g.add(shard);
-    shards.push(shard);
-  }
-  g.add(contactShadow(0.3));
-  g.userData.animate = t => { mat.emissiveIntensity = 0.3 + Math.sin(t * 1.8) * 0.15; };
-  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
-  return g;
-}
-
-function makeRocks() {
-  const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color: pick(["#7d7a75", "#6b6259", "#8a8378"]), roughness: 0.95, flatShading: true });
-  const n = 2 + Math.floor(Math.random() * 2);
-  for (let i = 0; i < n; i++) {
-    const s = rand(0.12, 0.28);
-    const rock = new THREE.Mesh(wobble(new THREE.IcosahedronGeometry(s, 1), 0.22), mat);
-    rock.scale.y = rand(0.5, 0.8);
-    rock.position.set(rand(-0.25, 0.25), s * rock.scale.y * 0.7, rand(-0.25, 0.25));
-    rock.rotation.y = Math.random() * TAU;
-    g.add(rock);
-  }
-  g.add(contactShadow(0.45));
-  return shade(g);
-}
-
-function makeCrate() {
-  const s = rand(0.45, 0.6);
-  const mat = new THREE.MeshStandardMaterial({ map: textures().wood, bumpMap: textures().wood, bumpScale: 2, roughness: 0.85 });
-  const box = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), mat);
-  box.position.y = s / 2;
-  box.rotation.y = Math.random() * TAU;
-  const g = new THREE.Group();
-  g.add(box, contactShadow(s * 0.9));
-  if (Math.random() < 0.5) {
-    const small = box.clone();
-    small.scale.setScalar(0.6);
-    small.position.set(s * 0.75, s * 0.3, rand(-0.1, 0.1));
-    small.rotation.y += 0.6;
-    g.add(small);
-  }
-  return shade(g);
-}
-
-function makeBarrel() {
-  const g = new THREE.Group();
-  const toxic = Math.random() < 0.5;
-  const body = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.27, 0.27, 0.85, 40, 1),
-    new THREE.MeshStandardMaterial(toxic ? { map: textures().hazard, metalness: 0.4, roughness: 0.5 } : { color: "#8c2f1e", metalness: 0.65, roughness: 0.45 })
-  );
-  body.position.y = 0.425;
-  const ringMat = new THREE.MeshStandardMaterial({ color: "#3a3a3a", metalness: 0.9, roughness: 0.35 });
-  for (const y of [0.15, 0.43, 0.7]) {
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.272, 0.015, 8, 40), ringMat);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = y;
-    g.add(ring);
-  }
-  const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.02, 40), ringMat);
-  lid.position.y = 0.86;
-  g.add(body, lid, contactShadow(0.42));
-  g.rotation.y = Math.random() * TAU;
-  return shade(g);
-}
-
-function makePipes() {
-  const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color: "#9aa3ad", metalness: 0.85, roughness: 0.3 });
-  const rust = new THREE.MeshStandardMaterial({ color: "#a2512b", metalness: 0.5, roughness: 0.7 });
-  const r = 0.08, len = rand(1.0, 1.5);
-  const layout = [[-r * 1.05, r], [r * 1.05, r], [0, r * 2.75]];
-  layout.forEach(([x, y], i) => {
-    const p = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 28, 1, false), i === 2 ? rust : mat);
-    p.rotation.z = Math.PI / 2;
-    p.position.set(0, y, x);
-    g.add(p);
-  });
-  g.add(contactShadow(0.8));
-  g.rotation.y = Math.random() * TAU;
-  return shade(g);
-}
-
-const CLUSTERS = [
-  () => [makeFern(), makeRocks(), makeMushrooms()],
-  () => [makeCrystals(), makeRocks()],
-  () => [makeCrate(), makeBarrel()],
-  () => [makeGlowFlowers(), makeFern()],
-  () => [makePipes(), makeRocks()],
-  () => [makeMushrooms(), makeGlowFlowers()]
-];
 
 // ---------------------------------------------------------------- monsters
 
@@ -710,33 +454,12 @@ export class World3D {
     this.clusters = [];
     this.monsters = [];
     this.matteLayer.clear();
-    for (const p of this.props || []) this.root.remove(p.group);
-    this.props = [];
     for (const o of this.orbs) this.scene.remove(o.group);
     this.orbs = [];
 
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
     this.baseYaw = Math.atan2(fwd.x, -fwd.z);
-    // Props are no longer scattered at start: they appear only on floor the depth scan confirmed (placeProp).
-    const count = fallback ? 2 : 0;
-    const kinds = [...CLUSTERS].sort(() => Math.random() - 0.5);
-    while (kinds.length < count) kinds.push(pick(CLUSTERS));
-    kinds.slice(0, count).forEach((make, i) => {
-      // First cluster slightly off-center in front of the player, the rest spread around.
-      const yaw = fallback ? this.baseYaw + (i === 0 ? -0.22 : 0.22)
-        : i === 0 ? this.baseYaw + (Math.random() < 0.5 ? -1 : 1) * rand(0.12, 0.22)
-        : this.baseYaw + (i / count) * TAU + rand(-0.3, 0.3);
-      const dist = i === 0 ? rand(2.6, 3.4) : rand(2.4, 4.2);
-      const group = new THREE.Group();
-      make().forEach((obj, k) => {
-        obj.position.add(new THREE.Vector3(k === 0 ? 0 : rand(-1, 1) * 0.9, 0, k === 0 ? 0 : rand(-0.6, 0.6)));
-        group.add(obj);
-      });
-      group.position.set(Math.sin(yaw) * dist, 0, -Math.cos(yaw) * dist);
-      group.rotation.y = Math.random() * TAU;
-      this.root.add(group);
-      this.clusters.push({ group, fade: 1, materials: collectMaterials(group) });
-    });
+    // No virtual props (plants, crates, barrels): the owner found them unconvincing (14 Dec). Only monsters.
     // Monsters are added by the game (monster bank), see spawnMonster().
     this.nextSpawnAt = Infinity;
     this.nextGrowlAt = performance.now() + 4000;
@@ -748,13 +471,6 @@ export class World3D {
     for (const c of this.clusters) this.root.remove(c.group);
     for (const m of this.monsters) this.root.remove(m.group);
     this.clusters = []; this.monsters = [];
-    const makers = [makeFern, makeGlowFlowers, makeMushrooms, makeCrystals, makeRocks, makeCrate, makeBarrel, makePipes];
-    makers.forEach((mk, i) => {
-      const g = mk();
-      g.position.set((i % 2 - 0.5) * 1.0, 0, -2.6 - Math.floor(i / 2) * 1.3);
-      this.root.add(g);
-      this.clusters.push({ group: g, fade: 1, materials: collectMaterials(g) });
-    });
     Object.keys(MONSTERS).forEach((k, i) => {
       this._spawnMonster(0, k);
       const m = this.monsters[i];
@@ -801,38 +517,9 @@ export class World3D {
       const spot = this.sceneModel.requestSpot(this.thingSpec(kind), view, now, { avoid: this.monsters.map(m => m.spot).filter(Boolean) });
       if (spot && (!best || spot.score > best.spot.score)) best = { kind, spot };
     }
-    if (!best) best = this._crateCover(kinds, view, now);
     if (!best) return false;
     this._spawnMonster(0, best.kind, best.spot, loot);
     return true;
-  }
-
-  /**
-   * No real furniture to hide behind: put a virtual crate on floor a depth scan confirmed, and the monster behind
-   * it. Both are virtual, so the hiding is exact. The monster's visible part must still have room behind it.
-   */
-  _crateCover(kinds, view, now) {
-    if (!this.sceneModel.scans.length) return null;
-    const make = pick([makeCrate, makeBarrel]);
-    const spec = this.propSpec(make);
-    const avoid = [...(this.props || []).map(p => p.spot), ...this.monsters.map(m => m.spot)].filter(Boolean);
-    const cover = this.sceneModel.requestSpot(spec, view, now, { openOnly: true, allowOpen: true, avoid });
-    if (!cover) return null;
-    for (const kind of kinds) {
-      const t = this.thingSpec(kind);
-      if (t.height < spec.height * 1.3) continue; // must stick out over the crate
-      const spot = { ...cover, id: cover.id + "m", pose: "crate", dist: cover.dist + spec.radius + t.radius + 0.15, at: now };
-      const res = this.sceneModel.check(spot, t, view, now);
-      if (!res.ok) continue;
-      const g = spec.group;
-      g.position.copy(this.sceneModel.position(cover, spec));
-      g.lookAt(this.camera.position.x, 0, this.camera.position.z);
-      shade(g);
-      this.root.add(g);
-      (this.props ||= []).push({ group: g, spot: cover, born: now, materials: collectMaterials(g) });
-      return { kind, spot: { ...spot, score: res.score } };
-    }
-    return null;
   }
 
   _currentYaw() {
@@ -958,7 +645,6 @@ export class World3D {
       this.sceneModel._camPos = this.camera.position;
       this.matteLayer.sync(this.sceneModel.mattes(view, now));
     }
-    this._updateProps(view, now, t);
     // monsters: one whose hiding place is no longer trusted is not drawn, and leaves after a while
     for (const m of [...this.monsters]) {
       if (view && m.spot && !m.dying) {
@@ -1130,44 +816,6 @@ export class World3D {
       m.charging = 0;
       m.lastShot = now;
       m.nextShot = now + rand(...this.cfg.monsterShotMs);
-    }
-  }
-
-  // ------------------------------------------------------------------ props on real floor
-
-  propSpec(make) {
-    const g = make();
-    const bb = new THREE.Box3().setFromObject(g);
-    const r = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) / 2;
-    return { botY: Math.max(0, bb.min.y), topY: bb.max.y, height: bb.max.y - Math.max(0, bb.min.y), radius: Math.max(0.15, r), hover: false, group: g };
-  }
-
-  /** Places one small prop on floor that a depth scan confirmed. Returns true if placed. */
-  placeProp(now) {
-    const view = this.view();
-    if (!view || !this.sceneModel || this.fallback) return false;
-    this.props ||= [];
-    const make = pick([makeFern, makeGlowFlowers, makeMushrooms, makeCrystals, makeRocks, makeMushrooms, makeGlowFlowers]);
-    const spec = this.propSpec(make);
-    const avoid = [...this.props.map(p => p.spot), ...this.monsters.map(m => m.spot)].filter(Boolean);
-    const spot = this.sceneModel.requestSpot(spec, view, now, { openOnly: true, allowOpen: true, avoid });
-    if (!spot) return false;
-    const g = spec.group;
-    g.position.copy(this.sceneModel.position(spot, spec));
-    g.rotation.y = Math.random() * TAU;
-    shade(g);
-    this.root.add(g);
-    this.props.push({ group: g, spot, born: now, materials: collectMaterials(g) });
-    return true;
-  }
-
-  _updateProps(view, now, t) {
-    for (const p of [...(this.props || [])]) {
-      p.group.traverse(o => o.userData.animate && o.userData.animate(t));
-      const alive = view ? this.sceneModel.spotAlive(p.spot, view, now) : true;
-      const s = Math.min(1, (now - p.born) / 500) * (alive ? 1 : 0);
-      p.group.scale.setScalar(Math.max(0.001, s));
-      if (!alive) { this.root.remove(p.group); this.props = this.props.filter(x => x !== p); }
     }
   }
 

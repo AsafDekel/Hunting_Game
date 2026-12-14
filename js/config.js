@@ -17,7 +17,7 @@ export const firebaseConfig = {
 //    different photos scored 0.51–0.89, different people at most 0.16.
 // =====================================================================
 // Shown on the home screen. Bump on every release players can notice (see CLAUDE.md).
-export const VERSION = 18;
+export const VERSION = 19;
 
 export const CONFIG = {
   // --- recognition ---
@@ -120,15 +120,17 @@ export const CONFIG = {
     minPower: 0.15,         // lifting below this power fires nothing
     overheatMs: 2500,       // holding without sliding this long cancels the shot...
     overheatLockMs: 600,    // ...and blocks the next one this long
-    aimMs: 1800,            // after the lock the shot fires by itself after this long
+    aimMs: 1000,            // after the slide starts you must let go within this time, or the shot is lost (no waiting it out)
+    glideKick: 900,         // px/s push along the slide at full power (half of it at zero): the hidden aim swings past and back
+    reachMinPx: 60, reachMaxPx: 320, // how far from the centre a shot can land, weakest → full power
     aimGainMin: 0.55,       // circle travel per finger pixel at the weakest shot (it cannot reach far)...
     aimGainMax: 1.25,       // ...and at full power
-    glideOmega: 11,         // how fast the circle follows the finger (spring, rad/s)
-    glideDampMin: 0.22,     // at full power the circle slides past the target and swings...
-    glideDampMax: 1.0,      // ...at the weakest it stops exactly where the finger sends it
+    glideOmega: 10,         // swing speed of the hidden aim around where the finger sends it (rad/s: one swing ≈ 0.6 s)
+    glideDampMin: 0.03,     // at full power it keeps swinging (timing decides)...
+    glideDampMax: 0.35,     // ...weak shots calm down sooner (but reach less far and, below weakBelow, do half damage)
     spreadBasePx: 6,        // smallest spread circle (px)
-    spreadK: 0.2,           // spread grows with power × distance from the screen centre
-    weakBelow: 0.40,        // below this power a hit does half damage
+    spreadK: 0.12,          // spread grows with power × distance from the screen centre
+    weakBelow: 0.60,        // below this power a hit does half damage (v19: 0.40 → 0.60, so the calm weak shot is not the best one)
     perfectFrom: 0.95,      // a "perfect" shot: bigger effect, same damage
     cancelZone: 0.08,       // sliding into the bottom 8% of the screen and lifting = cancel
     tagTapMs: 200           // a quick tap on an NPC tag opens "is this a screen?" instead of shooting
@@ -177,10 +179,10 @@ export const CONFIG = {
     roomBehind: 0.2,          // meters of free space needed behind a monster (when depth is known)
     depthInFrontMargin: 0.25, depthInFrontMax: 0.15, // visible part: at most 15% may have a real surface in front
     minOnScreen: 0.6,         // a place is judged only while at least 60% of the thing would be on screen
-    hidden: { over: [0.3, 0.75], side: [0.3, 0.7], under: [0.15, 0.6], open: [0, 0.08], crate: [0, 1] }, // allowed hidden share per pose
+    hidden: { over: [0.3, 0.75], side: [0.3, 0.7], under: [0.15, 0.6], open: [0, 0.08] }, // allowed hidden share per pose
     blockedMax: 0.08,         // at most this share of a thing may be covered by something other than its own cover
     structureMin: 0.8,        // the hidden part must be a clean block at the bottom (over) or one side (side)
-    allowWithoutDepth: { over: true, side: true, under: false, open: false, crate: false },
+    allowWithoutDepth: { over: true, side: true, under: false, open: false },
     noDepthFactor: 0.85       // confidence penalty when no depth scan confirms the place
   },
   scan: {
@@ -202,7 +204,6 @@ export const CONFIG = {
     bottomFloorShare: 0.3,    // the floor must show in the bottom part of the frame (else a table top could pass as floor)
     minDepth: 0.3, maxDepth: 12
   },
-  props: { max: 4 },        // plants, mushrooms, crystals: only on floor a depth scan confirmed
   walk: { steps: 2, windowMs: 3000 }, // this many steps within this time = the player moved: the scene starts over
   regenMs: 30000,                   // +1 health after this long without damage
   deadMs: 30000,                    // after dying: can't shoot and can't be hit
@@ -213,7 +214,6 @@ export const CONFIG = {
   monsterMax: 1,            // one monster at a time
   monsterGrantMs: 300000,   // the next one comes 5 minutes after the last one died
   stepBonusMs: 1500,        // each step while walking brings the next one 1.5 s sooner
-  worldClusters: 6,          // small groups of props around the player (not everywhere)
 
   // --- game / location ---
   nearbyRadiusMeters: 100,

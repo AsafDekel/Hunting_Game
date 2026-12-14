@@ -10,17 +10,29 @@ export function aimGainFor(power, cfg) {
   return cfg.aimGainMin + (cfg.aimGainMax - cfg.aimGainMin) * power;
 }
 
-/** Where the finger is sending the circle: the screen centre moved by gain(power) × finger travel, kept 8 px inside the screen. */
+/** How far from the centre a shot of this power can reach (px): weak shots do not get to far targets. */
+export function reachFor(power, cfg) {
+  return cfg.reachMinPx + (cfg.reachMaxPx - cfg.reachMinPx) * power;
+}
+
+/** Where the finger is sending the shot: the screen centre moved by gain(power) × finger travel, at most reach(power) away, inside the screen. */
 export function aimPoint(center, downPt, nowPt, cfg, size, power = 1) {
   const g = aimGainFor(power, cfg);
-  const x = center.x + (nowPt.x - downPt.x) * g;
-  const y = center.y + (nowPt.y - downPt.y) * g;
-  return { x: Math.max(8, Math.min(size.w - 8, x)), y: Math.max(8, Math.min(size.h - 8, y)) };
+  let dx = (nowPt.x - downPt.x) * g, dy = (nowPt.y - downPt.y) * g;
+  const d = Math.hypot(dx, dy), reach = reachFor(power, cfg);
+  if (d > reach) { dx *= reach / d; dy *= reach / d; }
+  return { x: Math.max(8, Math.min(size.w - 8, center.x + dx)), y: Math.max(8, Math.min(size.h - 8, center.y + dy)) };
+}
+
+/** The push the shot gets when the slide starts (px/s, along the slide): it swings past the target and back. */
+export function glideKickFor(power, cfg) {
+  return cfg.glideKick * (0.5 + 0.5 * power);
 }
 
 /** Damping of the sliding circle: 1 = stops exactly where the finger sends it, lower = slides past and swings. */
 export function glideDamping(power, cfg) {
-  return cfg.glideDampMax - (cfg.glideDampMax - cfg.glideDampMin) * power;
+  const q = 1 - power;                     // squared: only clearly weak shots settle down
+  return cfg.glideDampMin + (cfg.glideDampMax - cfg.glideDampMin) * q * q;
 }
 
 /**
