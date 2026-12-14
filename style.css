@@ -166,7 +166,9 @@ input[type="tel"] { width: 100%; padding: 14px 16px; border-radius: 12px; border
 @keyframes recoil { 0% { transform: translate(0,0); } 25% { transform: translate(3px,-6px); } 60% { transform: translate(-2px,2px); } 100% { transform: translate(0,0); } }
 #screen-game .floor-btn { right: auto; left: 16px; }
 /* health and death */
-.hud-health { position: absolute; top: calc(env(safe-area-inset-top) + 22px); left: 50%; transform: translateX(-50%); display: flex; gap: 4px; pointer-events: none; z-index: 5; }
+.hud-bars { position: absolute; top: calc(env(safe-area-inset-top) + 22px); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 5px; pointer-events: none; z-index: 5; }
+.hud-health { display: flex; gap: 4px; }
+.hud-health.many span { width: 17px; }
 .hud-health span { width: 26px; height: 10px; border-radius: 3px; background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.4); }
 .hud-health span.on { background: linear-gradient(#7dff9a, #2ecc55); border-color: #b8ffc7; box-shadow: 0 0 6px rgba(60,255,120,.6); }
 .hud-health.low span.on { background: linear-gradient(#ff8a8a, #ff2d3d); border-color: #ffc2c2; animation: lowhp .6s infinite alternate; }
@@ -181,3 +183,35 @@ input[type="tel"] { width: 100%; padding: 14px 16px; border-radius: 12px; border
 #gun-canvas { pointer-events: none; }
 
 #screen-game { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+
+/* levels, mana, spells (WP5) */
+.xpbar { display: block; height: 5px; border-radius: 3px; background: rgba(255,255,255,.18); overflow: hidden; }
+.xpbar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #4fc3ff, #a77bff); transition: width .4s; }
+.xpbar.big { height: 10px; border-radius: 5px; margin: 8px 0 4px; }
+.hud-level { display: flex; align-items: center; gap: 6px; justify-content: flex-start; margin: 2px 0; font-size: 13px; color: #bfe6ff; }
+.hud-level .xpbar { width: 70px; }
+.level-card .lv-row { display: flex; justify-content: space-between; align-items: baseline; }
+.level-card b { font-size: 22px; }
+.level-card p { margin: 0; }
+.hud-mana { position: relative; width: 140px; height: 8px; border-radius: 4px; background: rgba(255,255,255,.15); border: 1px solid rgba(140,190,255,.6); overflow: hidden; }
+.hud-mana i { position: absolute; inset: 0 auto 0 0; width: 0; background: linear-gradient(#7fb8ff, #2f6dff); box-shadow: 0 0 6px rgba(80,140,255,.7); transition: width .3s; }
+.hud-mana span { position: absolute; inset: -3px 0 0; font-size: 9px; line-height: 14px; text-align: center; color: white; text-shadow: 0 0 2px #000; }
+.spell-btn { position: absolute; left: 14px; bottom: calc(env(safe-area-inset-bottom) + 110px); width: 64px; height: 64px; border-radius: 50%; padding: 0;
+  background: rgba(30,60,140,.75); border: 2px solid rgba(150,200,255,.85); color: white; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 6;
+  --p: 0; box-shadow: 0 0 14px rgba(80,150,255,.6); }
+.spell-btn .spell-ring { position: absolute; inset: -5px; border-radius: 50%; pointer-events: none;
+  background: conic-gradient(rgba(140,200,255,.95) calc(var(--p) * 1turn), transparent 0); -webkit-mask: radial-gradient(circle, transparent 33px, #000 34px); mask: radial-gradient(circle, transparent 33px, #000 34px); }
+.spell-btn .spell-icon { font-size: 24px; line-height: 1; }
+.spell-btn .spell-text { font-size: 10px; font-weight: 700; margin-top: 2px; }
+.spell-btn.locked, .spell-btn.nomana, .spell-btn.cooling { background: rgba(40,40,50,.7); border-color: rgba(255,255,255,.35); box-shadow: none; }
+.spell-btn.locked .spell-icon, .spell-btn.nomana .spell-icon, .spell-btn.cooling .spell-icon { filter: grayscale(1); opacity: .6; }
+.spell-btn.active { background: rgba(60,140,255,.9); box-shadow: 0 0 22px rgba(120,190,255,.95); }
+.spell-btn.ready { animation: spellReady 1.6s ease-in-out infinite; }
+@keyframes spellReady { 50% { box-shadow: 0 0 22px rgba(120,190,255,.95); } }
+#screen-game.calibrating .spell-btn { display: none; }
+.shield-layer { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .3s; z-index: 4;
+  box-shadow: inset 0 0 60px 14px rgba(90,170,255,.55);
+  background: repeating-conic-gradient(from 0deg at 50% 50%, rgba(140,200,255,.0) 0 7deg, rgba(140,200,255,.07) 7deg 8deg); }
+.shield-layer.on { opacity: 1; animation: shieldPulse 1.2s ease-in-out infinite; }
+@keyframes shieldPulse { 50% { box-shadow: inset 0 0 90px 22px rgba(120,190,255,.7); } }
+.banner.level { background: linear-gradient(135deg, rgba(70,110,255,.96), rgba(160,90,255,.96)); }

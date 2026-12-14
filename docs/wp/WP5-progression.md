@@ -149,3 +149,23 @@ XP survives a reload; health shows 5 segments at level 3 (set XP through the stu
 
 More spells (the module must make adding one a matter of a config entry plus an effect function).
 Server-side validation. Seasons, daily quests, cosmetics — candidates for a later package once this loop is felt.
+
+## As built (version 15)
+
+- `js/game/progression.js` (`xpToNext`, `xpToReach`, `levelFor`, `maxHp`, `maxMana`, `xpFor`, `pvpDamage`, `unlocksAt`) and
+  `js/game/spells.js` (`ManaPool`, `canCast`, `cast`, `isActive`). Spell state is `{ [id]: { activeUntil, cooldownUntil } }`
+  in `facetag:spell:<pid>`. Config blocks `hp`, `xp` (plus `saveEveryMs`), `mana`, `spells`, `playersDebounceMs`.
+- `app.js` section "levels, XP, mana, the Invulnerable spell": `loadProgress`, `gainXp`, `levelUp`, `saveProgressSoon/Now`
+  (writes at most +500 over the last saved value, then continues), `killXpAllowed` (per-day count in
+  `facetag:killxp:<pid>:<date>`), `castInvulnerable`, `renderProgress` (every second), `renderHomeLevel`.
+- A loot monster gives `lootMonster` XP when this phone's claim succeeded, otherwise `monster`.
+- `fb.saveProgress`, `fb.setShieldUntil`, `fb.listenPlayers` (debounced into `refreshCandidates(list)`; the 20 s timer stays as fallback).
+- Rules: `xpOk()` inside `match /players/{pid}`, ANDed into the owner branch; create requires no XP.
+  **Rules are now tested before deploy:** `tools/rules-test/` (emulator, `@firebase/rules-unit-testing`) runs in
+  `.github/workflows/rules-test.yml`, and `deploy-rules.yml` deploys only if it passes. The sandbox cannot download the
+  emulator; push a branch to run it.
+- Tests: `tools/test/unit/progression.test.mjs` (7 tests: table, boundaries, health/mana rows, awards and level scaling,
+  pvp damage, mana pool across "closed" time, every `canCast` reason); `tools/test/e2e/progression.py` (monster XP,
+  level-2 banner, mana bar and spell button, cast blocks a monster ball and writes `shieldUntil`, after 6 s balls hurt again,
+  a shielded other player gives "מוגן בקסם" with nothing recorded, level 3 shows 5 health segments, XP saved and shown after reload).
+- Not done: the two-phone test of a shield (the stub database is per page); the owner's check on his iPhone (§9).

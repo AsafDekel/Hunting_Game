@@ -2,10 +2,13 @@ name: Deploy Firestore rules
 on:
   push:
     branches: [main]
-    paths: [firestore.rules, firebase.json, .github/workflows/deploy-rules.yml]
+    paths: [firestore.rules, firebase.json, .github/workflows/deploy-rules.yml, .github/workflows/rules-test.yml]
   workflow_dispatch:
 jobs:
+  test:
+    uses: ./.github/workflows/rules-test.yml
   deploy:
+    needs: test               # rules that fail the tests are never deployed
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

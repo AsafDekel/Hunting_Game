@@ -12,6 +12,8 @@ import { MonsterBank, StepCounter } from "./monsters.js";
 import { ShotInput } from "./game/shot-input.js";
 import { spreadPx, offsetOf, impactPoint, damageFor, quality } from "./game/shot.js";
 import { Bullets } from "./bullets.js";
+import { levelFor, maxHp, maxMana, xpFor, pvpDamage, unlocksAt, xpToReach } from "./game/progression.js";
+import { ManaPool, canCast, cast, isActive } from "./game/spells.js";
 import { World3D } from "./world3d.js";
 import { SceneModel } from "./scene/scene-model.js";
 import { maskBoxNow } from "./scene/view.js";
@@ -656,6 +658,8 @@ function showHome() {
     `${allSamples(sig).length} תמונות: ${sig.enrolled.length} צילום עצמי, ${(sig.assisted || []).length} מחבר, ${(sig.recent || []).length} עדכונים.` +
     (Number.isFinite(sig.age) ? ` גיל משוער: ${Math.round(sig.age)}.` : "");
   renderLocation();
+  loadProgress();
+  renderHomeLevel();
   refreshStats();
   refreshDebugPlayers();
 }
@@ -707,14 +711,15 @@ async function refreshStats() {
 async function showScores() {
   show("scores");
   const body = $("scores-body");
-  body.innerHTML = "<tr><td colspan='5' class='muted'>טוען…</td></tr>";
+  body.innerHTML = "<tr><td colspan='6' class='muted'>טוען…</td></tr>";
   try {
     const rows = (await computeScores()).sort((a, b) => b.points - a.points || a.deaths - b.deaths);
     body.textContent = "";
     rows.forEach((r, i) => {
       const tr = document.createElement("tr");
       if (r.id === state.pid) tr.className = "me";
-      for (const v of [i + 1, r.name + (r.id === state.pid ? " (אתה)" : ""), r.points, r.kills, r.deaths]) {
+      const lv = r.id === state.pid ? Math.max(prog.level, r.level || 1) : r.level || 1;
+      for (const v of [i + 1, r.name + (r.id === state.pid ? " (אתה)" : ""), lv, r.points, r.kills, r.deaths]) {
         const td = document.createElement("td");
         td.textContent = v;
         tr.appendChild(td);
@@ -723,7 +728,7 @@ async function showScores() {
     });
   } catch (e) {
     console.error(e);
-    body.innerHTML = "<tr><td colspan='5'>שגיאה בטעינה.</td></tr>";
+    body.innerHTML = "<tr><td colspan='6'>שגיאה בטעינה.</td></tr>";
   }
 }
 
@@ -798,21 +803,27 @@ async function startGame() {
   await new Promise(r => setTimeout(r, granted ? 600 : 0));
   world.generate(!world.oriented);
   sceneModel.invalidate(performance.now()); // a new game: nothing known about this room yet
-  game.monsterTimer = setInterval(() => { syncMonsters(false); tickLife(); placeProps(); }, 1000);
+  game.monsterTimer = setInterval(() => { syncMonsters(false); tickLife(); placeProps(); renderProgress(); }, 1000);
   depth.start();                                   // in the background; the game works without it
   game.scanTimer = setInterval(depthTick, 250);
   resizeCanvas();
   $("btn-floor").hidden = false;
   if (!world.calibrated) openFloorCalib(); else closeFloorCalib(false);
   await refreshCandidates();
-  game.refreshTimer = setInterval(refreshCandidates, CONFIG.candidateRefreshMs);
+  game.refreshTimer = setInterval(refreshCandidates, CONFIG.candidateRefreshMs); // fallback; the listener is faster
+  game.playersUnsub = fb.listenPlayers(players => {
+    clearTimeout(game.playersTimer);
+    game.playersTimer = setTimeout(() => refreshCandidates(players), CONFIG.playersDebounceMs);
+  });
   game.running = true;
   game.startedAt = Date.now();
   game.bullets = new Bullets();
-  game.hp = CONFIG.playerHp;
+  loadProgress();
+  game.hp = myMaxHp();
   game.lastDamage = Date.now();
   game.deadUntil = Number(localStorage.getItem(deadKey()) || 0);
   renderHealth();
+  renderProgress();
   tickLife();
   syncLoot();
   game.lootTimer = setInterval(syncLoot, CONFIG.lootRefreshMs);
@@ -827,6 +838,9 @@ function exitGame() {
   game.shot?.destroy();
   game.shot = null;
   clearInterval(game.refreshTimer);
+  game.playersUnsub?.(); game.playersUnsub = null;
+  clearTimeout(game.playersTimer);
+  saveProgressNow();
   clearInterval(game.monsterTimer);
   clearInterval(game.lootTimer);
   clearInterval(game.scanTimer);
@@ -887,9 +901,9 @@ $("screen-game").addEventListener("pointermove", e => {
 window.addEventListener("pointerup", () => { floorDrag = null; });
 window.addEventListener("pointercancel", () => { floorDrag = null; });
 
-async function refreshCandidates() {
+async function refreshCandidates(list) {
   try {
-    const all = await fb.fetchAllPlayers();
+    const all = Array.isArray(list) ? list : await fb.fetchAllPlayers();
     const valid = all.filter(p => currentModel(p.signature));
     const here = state.location;
     const nearby = valid.filter(p =>
@@ -1137,14 +1151,16 @@ function drawTags(ctx) {
       continue;
     }
     const isPlayer = t.kind === "player";
-    const shielded = isPlayer && ((game.protectUntil[t.playerId] || 0) > now || downOf(t.playerId) > Date.now());
+    const magic = isPlayer && shieldOf(t.playerId) > now;
+    const shielded = isPlayer && ((game.protectUntil[t.playerId] || 0) > now || downOf(t.playerId) > Date.now() || magic);
     const dead = !isPlayer && npcAlreadyKilled(t, now);
     const color = shielded ? "#3c82ff" : isPlayer ? "#ff3b4f" : dead ? "#6b6b6b" : "#ffb020";
     let title;
     if (isPlayer) {
       const w = game.wounds[t.playerId];
-      const wounded = w && now - w.lastHit < CONFIG.woundMemoryMs ? ` · ${w.count}/${CONFIG.hitsToKill}` : "";
-      title = shielded ? `${t.name} · מוגן` : t.name + wounded;
+      const wounded = w && now - w.lastHit < CONFIG.woundMemoryMs ? ` · ${w.damage}/${CONFIG.hitsToKill}` : "";
+      const lv = ` · Lv ${levelOf(t.playerId)}`;
+      title = magic ? `🛡️ ${t.name}${lv}` : shielded ? `${t.name} · מוגן` : t.name + lv + wounded;
     } else {
       title = dead ? "NPC · חוסל" : "NPC";
     }
@@ -1279,6 +1295,7 @@ function resolveShot(given, { damage = 1 } = {}) {
     const victim = game.candidates.find(c => c.id === t.playerId);
     if ((game.protectUntil[t.playerId] || 0) > now) { play("protected"); showFeedback(`${t.name} מוגן`, "protected"); return; }
     if ((victim?.downUntil || 0) > now) { play("protected"); showFeedback(`${t.name} מחוץ למשחק כרגע`, "protected"); return; }
+    if ((victim?.shieldUntil || 0) > now) { play("shieldPing"); showFeedback(`${t.name} מוגן בקסם`, "protected"); return; }
     const w = game.wounds[t.playerId];
     if (w && now - w.lastHit < CONFIG.sameTargetCooldownMs) {
       play("cooldown");
@@ -1296,6 +1313,7 @@ function resolveShot(given, { damage = 1 } = {}) {
       say(`${CONFIG.points.playerKill} points collected`);
       showFeedback(`חיסלת את ${t.name}! ועוד עד ${CONFIG.stealPoints} נקודות שלו`, "hit");
       if (victim) fb.recordEvent(state.me, "player-kill", CONFIG.points.playerKill, victim, { steal: true }).catch(e => console.warn(e));
+      if (killXpAllowed(t.playerId)) gainXp(xpFor("playerKill", { myLevel: prog.level, victimLevel: victim?.level || 1 }, CONFIG), target.x, target.y);
     } else {
       game.wounds[t.playerId] = { damage: total, lastHit: now };
       play("wound");
@@ -1303,6 +1321,7 @@ function resolveShot(given, { damage = 1 } = {}) {
       say(damage < 1 ? "Weak hit" : "Hit! One more.");
       showFeedback(damage < 1 ? `פגיעה חלשה ב${t.name} (חצי נזק)` : `פגעת ב${t.name}! עוד פגיעה`, "hit");
       if (victim) fb.recordEvent(state.me, "player-wound", 0, victim, { damage }).catch(e => console.warn(e));
+      gainXp(xpFor("playerWound", { damage }, CONFIG), target.x, target.y);
     }
     return;
   }
@@ -1318,6 +1337,7 @@ function resolveShot(given, { damage = 1 } = {}) {
     say("1 point collected");
     showFeedback("NPC חוסל!", "hit");
     fb.recordEvent(state.me, "npc", CONFIG.points.npc).catch(e => console.warn(e));
+    gainXp(xpFor("npc", {}, CONFIG), target.x, target.y);
     return;
   }
 
@@ -1326,12 +1346,14 @@ function resolveShot(given, { damage = 1 } = {}) {
     world.destroyOrb(target.orb);
     play("orbPop");
     showFeedback("יירטת את הירייה!", "hit");
+    gainXp(xpFor("orb", {}, CONFIG), target.x, target.y);
     return;
   }
 
   // monster
   const res = world.damage(target.monster, performance.now(), damage);
-  if (res.killed && res.loot) claimLootBag(res.loot, target.x, target.y);
+  if (res.killed && res.loot) claimLootBag(res.loot, target.x, target.y)
+    .then(ok => gainXp(xpFor(ok ? "lootMonster" : "monster", {}, CONFIG), target.x, target.y));
   if (res.killed) {
     if (!res.loot) game.bank.consume();
     syncMonsters(false);
@@ -1342,6 +1364,7 @@ function resolveShot(given, { damage = 1 } = {}) {
     say("1 point collected");
     showFeedback("מפלצת חוסלה!", "hit");
     fb.recordEvent(state.me, "monster", CONFIG.points.monster).catch(e => console.warn(e));
+    if (!res.loot) gainXp(xpFor("monster", {}, CONFIG), target.x, target.y);
   } else {
     play("monsterHit", res.pan);
     splatter(target.x, target.y, { color: "#5bd32a", size: 0.6, count: 14 });
@@ -1358,7 +1381,7 @@ function shootable(target) {
   if (target.type === "player") {
     const id = target.track.playerId;
     const w = game.wounds[id];
-    return !((game.protectUntil[id] || 0) > now) && !(downOf(id) > now) && !(w && now - w.lastHit < CONFIG.sameTargetCooldownMs);
+    return !((game.protectUntil[id] || 0) > now) && !(downOf(id) > now) && !(shieldOf(id) > now) && !(w && now - w.lastHit < CONFIG.sameTargetCooldownMs);
   }
   if (target.type === "npc") return !npcAlreadyKilled(target.track, now);
   return true;
@@ -1367,6 +1390,14 @@ function shootable(target) {
 function downOf(playerId) {
   const c = game.candidates.find(c => c.id === playerId);
   return c ? c.downUntil || 0 : 0;
+}
+function shieldOf(playerId) {
+  const c = game.candidates.find(c => c.id === playerId);
+  return c ? c.shieldUntil || 0 : 0;
+}
+function levelOf(playerId) {
+  const c = game.candidates.find(c => c.id === playerId);
+  return c ? c.level || 1 : 1;
 }
 
 function shake() {
@@ -1427,6 +1458,171 @@ function drawSceneDebug() {
   }
 }
 
+// --- levels, XP, mana, the Invulnerable spell (docs/wp/WP5-progression.md) ------------------
+
+// XP only grows. It is kept locally (so a failed save is retried) and on my player document (shown to others).
+const prog = { pid: null, xp: 0, level: 1, serverXp: 0, mana: null, spells: {}, saveTimer: null, lastSave: 0, shieldWas: false };
+const xpKey = () => `facetag:xp:${state.pid}`;
+const spellKey = () => `facetag:spell:${state.pid}`;
+
+function loadProgress() {
+  if (!state.pid) return;
+  const local = Number(localStorage.getItem(xpKey()) || 0);
+  if (prog.pid !== state.pid) {
+    prog.pid = state.pid;
+    prog.serverXp = state.me?.xp || 0;
+    prog.xp = 0;
+    prog.mana = new ManaPool(CONFIG, state.pid);
+    try { prog.spells = JSON.parse(localStorage.getItem(spellKey()) || "{}"); } catch { prog.spells = {}; }
+  }
+  prog.xp = Math.max(prog.xp, local, state.me?.xp || 0); // a second phone may have played
+  prog.level = levelFor(prog.xp, CONFIG).level;
+  prog.mana.setMax(maxMana(prog.level, CONFIG));
+  if (prog.xp > prog.serverXp) saveProgressSoon();
+}
+
+/** Adds XP: "+N XP" floats at the hit, a level-up refills health and mana. */
+function gainXp(n, x, y) {
+  if (!n || n <= 0 || !state.pid) return;
+  const before = prog.level;
+  prog.xp += n;
+  localStorage.setItem(xpKey(), String(prog.xp));
+  prog.level = levelFor(prog.xp, CONFIG).level;
+  if (x != null) floatText(x + 24, y + 4, `+${n} XP`, "#8fd4ff");
+  if (prog.level > before) levelUp(before, prog.level);
+  saveProgressSoon();
+  renderProgress();
+}
+
+function levelUp(from, to) {
+  const lines = [];
+  if (maxHp(to, CONFIG) > maxHp(from, CONFIG)) lines.push("+חיים");
+  if (maxMana(to, CONFIG) > maxMana(from, CONFIG)) lines.push("+מאנה");
+  for (let l = from + 1; l <= to; l++) for (const id of unlocksAt(l, CONFIG)) lines.push(`קסם חדש: ${SPELL_NAMES[id] || id}`);
+  prog.mana.setMax(maxMana(to, CONFIG));
+  prog.mana.refill();
+  if (game.running && !isDead()) { game.hp = myMaxHp(); renderHealth(); }
+  play("levelUp");
+  say("Level up");
+  if (game.running) {
+    showBanner(`עלית לרמה ${to}!` + (lines.length ? ` ${lines.join(" · ")}` : ""));
+    $("game-banner").classList.add("level");
+    setTimeout(() => $("game-banner").classList.remove("level"), 3600);
+  }
+}
+
+/** Every pick-up is saved at most every xp.saveEveryMs; a write may add at most 500 XP (firestore.rules). */
+function saveProgressSoon() {
+  if (prog.saveTimer) return;
+  const wait = Math.max(0, CONFIG.xp.saveEveryMs - (Date.now() - prog.lastSave));
+  prog.saveTimer = setTimeout(saveProgressNow, wait);
+}
+
+async function saveProgressNow() {
+  clearTimeout(prog.saveTimer);
+  prog.saveTimer = null;
+  if (!state.pid || prog.xp <= prog.serverXp) return;
+  const xp = Math.min(prog.xp, prog.serverXp + 500);
+  const level = levelFor(xp, CONFIG).level;
+  prog.lastSave = Date.now();
+  try {
+    await fb.saveProgress(state.pid, xp, level);
+    prog.serverXp = xp;
+    if (state.me) { state.me.xp = xp; state.me.level = level; }
+  } catch (e) {
+    console.warn("xp save", e);
+  }
+  if (prog.xp > prog.serverXp) saveProgressSoon();
+}
+
+/** At most xp.sameVictimPerDay kills of the same player a day give XP (two friends cannot farm each other). */
+function killXpAllowed(victimId) {
+  const key = `facetag:killxp:${state.pid}:${new Date().toISOString().slice(0, 10)}`;
+  let m = {};
+  try { m = JSON.parse(localStorage.getItem(key) || "{}"); } catch {}
+  m[victimId] = (m[victimId] || 0) + 1;
+  localStorage.setItem(key, JSON.stringify(m));
+  return m[victimId] <= CONFIG.xp.sameVictimPerDay;
+}
+
+const SPELL_NAMES = { invulnerable: "בלתי פגיע" };
+const shielded = (now = Date.now()) => isActive(prog.spells, "invulnerable", now);
+
+function castState(now) {
+  return { level: prog.level, mana: prog.mana ? prog.mana.value(now) : 0, dead: isDead(), spells: prog.spells };
+}
+
+function castInvulnerable() {
+  unlockAudio();
+  if (!game.running) return;
+  const now = Date.now();
+  const c = canCast("invulnerable", castState(now), now, CONFIG);
+  if (!c.ok) {
+    play("cooldown");
+    const msg = { level: `נפתח ברמה ${CONFIG.spells.invulnerable.level}`, dead: "אי אפשר להטיל קסם כשאתה מחוץ למשחק",
+      active: "המגן כבר פעיל", cooldown: `המגן מתקרר: עוד ${Math.ceil(c.wait / 1000)} שניות`, mana: `חסרה מאנה: עוד ${c.missing}` }[c.reason];
+    showFeedback(msg, "protected");
+    return;
+  }
+  prog.mana.spend(CONFIG.spells.invulnerable.cost, now);
+  prog.spells = { ...prog.spells, invulnerable: cast("invulnerable", now, CONFIG) };
+  localStorage.setItem(spellKey(), JSON.stringify(prog.spells));
+  fb.setShieldUntil(state.pid, prog.spells.invulnerable.activeUntil).catch(e => console.warn(e));
+  play("shieldUp");
+  say("Shield up");
+  showFeedback("בלתי פגיע! 6 שניות", "info");
+  renderProgress();
+}
+$("btn-spell").onclick = castInvulnerable;
+
+/** HUD: level + XP bar, mana bar, spell button, shield glow. Called every second and after changes. */
+function renderProgress() {
+  if (!prog.mana) return;
+  const now = Date.now();
+  const lf = levelFor(prog.xp, CONFIG);
+  $("hud-lv").textContent = `Lv ${lf.level}`;
+  $("hud-xp").style.width = lf.need ? `${Math.round((lf.into / lf.need) * 100)}%` : "100%";
+  const maxM = maxMana(lf.level, CONFIG), mana = prog.mana.value(now);
+  $("hud-mana").hidden = maxM === 0;
+  $("hud-mana").querySelector("i").style.width = maxM ? `${(mana / maxM) * 100}%` : "0";
+  $("hud-mana").querySelector("span").textContent = `${mana}/${maxM}`;
+
+  const sp = CONFIG.spells.invulnerable, st = prog.spells.invulnerable || {};
+  const c = canCast("invulnerable", castState(now), now, CONFIG);
+  const btn = $("btn-spell");
+  btn.className = "spell-btn " + (c.ok ? "ready" : c.reason === "level" ? "locked" : c.reason === "active" ? "active" : c.reason === "cooldown" ? "cooling" : c.reason === "mana" ? "nomana" : "cooling");
+  let text = "מגן", p = 1;
+  if (c.reason === "level") { text = `רמה ${sp.level}`; p = 0; }
+  else if (c.reason === "active") { text = `${Math.ceil(c.wait / 1000)}`; p = c.wait / sp.durationMs; }
+  else if (c.reason === "cooldown") { text = `${Math.ceil(c.wait / 1000)} ש׳`; p = 1 - c.wait / (sp.cooldownMs - sp.durationMs); }
+  else if (c.reason === "mana") { text = `${mana}/${sp.cost}`; p = mana / sp.cost; }
+  else if (c.reason === "dead") { text = "—"; p = 0; }
+  $("spell-text").textContent = text;
+  btn.style.setProperty("--p", Math.max(0, Math.min(1, p)).toFixed(3));
+
+  const on = shielded(now);
+  $("shield-layer").classList.toggle("on", on);
+  if (prog.shieldWas && !on) play("shieldDown");
+  prog.shieldWas = on;
+  void st;
+}
+
+function renderHomeLevel() {
+  if (!prog.mana) return;
+  const lf = levelFor(prog.xp, CONFIG);
+  $("home-level").textContent = `רמה ${lf.level}`;
+  $("home-xp").style.width = lf.need ? `${Math.round((lf.into / lf.need) * 100)}%` : "100%";
+  $("home-xp-text").textContent = lf.need ? `${lf.into} / ${lf.need} XP` : `${prog.xp} XP`;
+  const nextSpell = Object.entries(CONFIG.spells).map(([id, s]) => ({ id, ...s })).filter(s => s.level > lf.level).sort((a, b) => a.level - b.level)[0];
+  const parts = [];
+  if (lf.need) parts.push(`עוד ${lf.need - lf.into} XP לרמה ${lf.level + 1}`);
+  if (nextSpell) parts.push(`ברמה ${nextSpell.level}: קסם "${SPELL_NAMES[nextSpell.id] || nextSpell.id}"`);
+  else if (maxHp(lf.level + 1, CONFIG) > maxHp(lf.level, CONFIG) && lf.need) parts.push(`ברמה ${lf.level + 1}: +חיים`);
+  parts.push(`חיים ${maxHp(lf.level, CONFIG)}` + (maxMana(lf.level, CONFIG) ? ` · מאנה ${maxMana(lf.level, CONFIG)}` : ""));
+  $("home-next").textContent = parts.join(" · ");
+  void xpToReach;
+}
+
 // --- health, death and loot ---------------------------------------------------------------
 
 const deadKey = () => `facetag:deadUntil:${state.pid}`;
@@ -1439,22 +1635,31 @@ function deadBlock() {
   return true;
 }
 
+const myMaxHp = () => maxHp(prog.level, CONFIG);
+
 function renderHealth() {
   const el = $("hud-health");
   el.textContent = "";
-  for (let i = 0; i < CONFIG.playerHp; i++) {
+  const max = myMaxHp();
+  el.classList.toggle("many", max > 6);
+  for (let i = 0; i < max; i++) {
     const seg = document.createElement("span");
-    if (i < (game.hp ?? CONFIG.playerHp)) seg.className = "on";
+    if (i < (game.hp ?? max)) seg.className = "on";
     el.appendChild(seg);
   }
   el.classList.toggle("low", (game.hp ?? 4) <= 1);
 }
 
-/** Damage to this player (monster shot = 1, hit by a player = 2). */
+/** Damage to this player (monster ball = 1, a player hit = half of my max health × shot damage). */
 function damagePlayer(n, source, fromNetwork = false) {
   if (isDead()) return;
   if (!game.running) return; // health exists only while playing (a kill still counts, see die())
-  game.hp = Math.max(0, (game.hp ?? CONFIG.playerHp) - n);
+  if (shielded()) {          // Invulnerable: the ball bursts on the shield
+    play("shieldPing", source.pan || 0);
+    showFeedback("המגן עצר את הפגיעה!", "protected");
+    return;
+  }
+  game.hp = Math.max(0, (game.hp ?? myMaxHp()) - n);
   game.lastDamage = Date.now();
   renderHealth();
   const el = $("hurt-layer");
@@ -1506,7 +1711,7 @@ function tickLife() {
   if (!$("death-overlay").hidden || game.hp <= 0) {
     $("death-overlay").hidden = true;
     $("screen-game").classList.remove("dead");
-    game.hp = CONFIG.playerHp;
+    game.hp = myMaxHp();
     game.lastDamage = now;
     world.delayShots(4000);
     renderHealth();
@@ -1514,7 +1719,7 @@ function tickLife() {
     showFeedback("חזרת למשחק!", "info");
     return;
   }
-  if (game.hp < CONFIG.playerHp && now - game.lastDamage > CONFIG.regenMs) {
+  if (game.hp < myMaxHp() && now - game.lastDamage > CONFIG.regenMs) {
     game.hp++;
     game.lastDamage = now;
     renderHealth();
@@ -1542,12 +1747,13 @@ async function syncLoot() {
 async function claimLootBag(loot, x, y) {
   (game.lootDone ||= new Set()).add(loot.id);
   const ok = await fb.claimLoot(loot.id, state.pid);
-  if (!ok) { showFeedback("מישהו אחר כבר לקח את השלל", "protected"); return; }
+  if (!ok) { showFeedback("מישהו אחר כבר לקח את השלל", "protected"); return false; }
   await fb.recordEvent(state.me, "loot", 0, null, { lootId: loot.id }).catch(e => console.warn(e));
   play("loot");
   floatText(x, y - 80, "💰 שלל!");
   say("Loot recovered");
   setTimeout(() => showFeedback(`השלל שלך! עד ${CONFIG.stealPoints} נקודות גנובות`, "hit"), 900);
+  return true;
 }
 
 function drawLootTags(ctx) {
@@ -1605,12 +1811,18 @@ function showFeedback(text, kind) {
 
 function onHit(hit) {
   if (state.pendingHits.some(h => h.id === hit.id)) return;
+  // safety net: a hit made while my shield was up does nothing (the shooter's phone should have refused it)
+  if (hit.at && prog.spells.invulnerable && hit.at >= prog.spells.invulnerable.activeUntil - CONFIG.spells.invulnerable.durationMs && hit.at < prog.spells.invulnerable.activeUntil) {
+    fb.markHitSeen(hit.id).catch(e => console.warn(e));
+    if (state.screen === "game") { play("shieldPing"); showFeedback(`המגן עצר את ${hit.shooterName}`, "protected"); }
+    return;
+  }
   state.pendingHits.push(hit);
   const killed = hit.kind === "player-kill";
   // only hits that just happened change your health (not old ones you hadn't seen yet)
   if (Date.now() - (hit.at || 0) < 60000) {
     if (killed) die({ type: "player", name: hit.shooterName });
-    else damagePlayer(Math.max(1, Math.round(CONFIG.playerHitDamage * (hit.damage ?? 1))), { type: "player", name: hit.shooterName }, true);
+    else damagePlayer(pvpDamage(myMaxHp(), hit.damage ?? 1), { type: "player", name: hit.shooterName }, true);
   }
   play(killed ? "dead" : "hurt");
   if (state.screen === "game") {
@@ -1646,5 +1858,5 @@ boot();
 
 // ---------------------------------------------------------------- test hooks (localhost + ?test=1 only)
 if (TEST_MODE) {
-  window.__ft = { game, world, state, sceneModel, config: CONFIG, resolveShot, targetUnderCrosshair, computeScores, injectScene: null };
+  window.__ft = { game, world, state, sceneModel, config: CONFIG, resolveShot, targetUnderCrosshair, computeScores, injectScene: null, prog, gainXp, castInvulnerable, saveProgressNow };
 }
