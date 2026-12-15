@@ -80,12 +80,14 @@ test("the line has the length and the end of the finger's move, and may curve", 
   for (const [dx, dy] of [[60, -20], [-120, -150]]) {
     const r = rig(); draw(r, 700, line(dx, dy));
     const end = r.inp.view().aim;
-    assert.ok(Math.hypot(end.x - (195 + dx), end.y - (422 + dy)) < C.pointStepPx + C.startPx, JSON.stringify(end));
+    assert.ok(Math.hypot(end.x - (200 + dx), end.y - (600 + dy)) < C.pointStepPx + C.startPx, JSON.stringify(end));
+    const start = r.inp.view().path[0];
+    assert.ok(Math.hypot(start.x - 200, start.y - 600) < C.startPx + C.pointStepPx, "starts where the finger began to move: " + JSON.stringify(start));
   }
   const r = rig();
   draw(r, 700, Array.from({ length: 30 }, (_, i) => { const a = (i + 1) / 30 * Math.PI; return { x: 200 + 60 - 60 * Math.cos(a), y: 600 - 60 * Math.sin(a) }; }));
   const v = r.inp.view();
-  assert.ok(Math.hypot(v.aim.x - 315, v.aim.y - 422) < C.pointStepPx + C.startPx);
+  assert.ok(Math.hypot(v.aim.x - 320, v.aim.y - 600) < C.pointStepPx + C.startPx);
   assert.ok(pathLength(v.path) > 170, "keeps the bend: " + pathLength(v.path));
 });
 
@@ -141,10 +143,10 @@ test("stronger = the light is faster", () => {
 });
 
 test("a part of a path: ends on the path at that share of its length", () => {
-  const p = linePath([{ x: 0, y: 0 }, { x: 100, y: 0 }], center, size), half = pathPart(p, 0.5);
-  assert.deepEqual(half[half.length - 1], { x: 245, y: 422 });
+  const p = linePath([{ x: 100, y: 300 }, { x: 200, y: 300 }], size), half = pathPart(p, 0.5);
+  assert.deepEqual(half[half.length - 1], { x: 150, y: 300 });
   assert.equal(pathLength(pathPart(p, 1)), 100);
-  assert.equal(linePath([{ x: 0, y: 0 }, { x: 900, y: 0 }], center, size)[1].x, 382, "kept inside the screen");
+  assert.equal(linePath([{ x: 100, y: 300 }, { x: 900, y: 300 }], size)[1].x, 382, "kept inside the screen");
 });
 
 test("wild shots reach every side of the screen, never toward the target; under a quarter power they die on the way", () => {

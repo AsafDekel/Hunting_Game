@@ -168,3 +168,8 @@ when holding too long without drawing).
   note this replaces "two hits kill anyone" (03-game-design §5): a top player now takes 4 full-power hits.
 - The light turns from purple to green as the hit chance rises; the dot flashes in the last 10%.
 - `tools/sim/aim.mjs` rewritten for this rule.
+
+## Changed in version 25 (owner, 15 Dec)
+
+The line is drawn where the finger drew it: `linePath(points, size)` no longer moves it to start at the screen
+centre. It starts at the first sample of the deliberate move (`moveStart`), and the red dot is where the finger stops.

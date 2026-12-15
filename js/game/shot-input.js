@@ -71,7 +71,7 @@ export class ShotInput {
 
   _path() {
     const size = this.o.size();
-    return linePath(this.points, { x: size.w / 2, y: size.h / 2 }, size);
+    return linePath(this.points, size); // where the finger drew it, from where the move began
   }
 
   /** Live values for drawing: {state, power, center, aim, path, fill (0..1)}. */

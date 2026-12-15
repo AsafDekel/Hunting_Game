@@ -1369,12 +1369,13 @@ function openTutorial() {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const cfg = CONFIG.shot, center = { x: 95, y: 138 }, target = { x: 205, y: 60 }, power = 0.75;
   const size = { w: 280, h: 210 }, drawMs = 600, holdMs = cfg.chargeMs * power;
-  // the finger's path: a gentle curve from the centre to the target
+  // the finger's path: a gentle curve from where the finger pressed (lower, beside the power ring) to the target
+  const start = { x: 150, y: 172 };
   const pts = Array.from({ length: 21 }, (_, i) => {
     const k = i / 20;
-    return { x: center.x + (target.x - center.x) * k, y: center.y + (target.y - center.y) * k + Math.sin(k * Math.PI) * 22 };
+    return { x: start.x + (target.x - start.x) * k, y: start.y + (target.y - start.y) * k + Math.sin(k * Math.PI) * 18 };
   });
-  const path = linePath(pts, center, size);
+  const path = linePath(pts, size);
   const lineSetAt = holdMs + drawMs + cfg.settleMs, liftAt = lineSetAt + fillMs(power, cfg) * 0.94, cycle = liftAt + 1500;
   const t0 = performance.now();
   const loop = now => {
@@ -1388,7 +1389,7 @@ function openTutorial() {
     g.beginPath(); g.arc(center.x, center.y, 16, 0, Math.PI * 2); g.stroke();
     g.strokeStyle = "rgba(120,230,255,0.95)";
     g.beginPath(); g.arc(center.x, center.y, 16, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p); g.stroke();
-    let label = "1. החזק במקום: העוצמה נטענת", at = center;
+    let label = "1. החזק במקום: העוצמה נטענת", at = start;
     if (t > holdMs && t < liftAt) {
       const drawn = pathPart(path, (t - holdMs) / drawMs), set = t >= lineSetAt;
       at = drawn[drawn.length - 1];

@@ -38,13 +38,12 @@ function indexAt(samples, t) {
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
-/** The finger's path moved so that it starts at the screen centre, kept 8 px inside the screen and smoothed. */
-export function linePath(points, center, size) {
-  const o = points[0];
-  let p = points.map(q => ({
-    x: Math.max(8, Math.min(size.w - 8, center.x + q.x - o.x)),
-    y: Math.max(8, Math.min(size.h - 8, center.y + q.y - o.y))
-  }));
+/**
+ * The line exactly where the finger drew it (v24, owner: it starts where the finger started to move, not at the
+ * screen centre), kept 8 px inside the screen and smoothed.
+ */
+export function linePath(points, size) {
+  let p = points.map(q => ({ x: Math.max(8, Math.min(size.w - 8, q.x)), y: Math.max(8, Math.min(size.h - 8, q.y)) }));
   for (let round = 0; round < 2 && p.length > 2; round++) { // Chaikin corner cutting; both ends stay exactly in place
     const n = [p[0]];
     for (let i = 0; i < p.length - 1; i++) {

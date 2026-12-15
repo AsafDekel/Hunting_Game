@@ -46,9 +46,10 @@ async def main():
             // this machine draws ~3 frames a second: give time. The moment of letting go is set exactly below, so this
             // test checks the plumbing; the difficulty is covered by unit tests and tools/sim/aim.mjs
             Object.assign(window.__ft.config.shot, { fillFastMs: 8000, fillSlowMs: 8000 }); }""")
-        sx, sy = 195, 650
-        dx, dy = m["x"] - 195, m["y"] - 422
-        tx, ty = sx + dx, sy + dy
+        # the line starts where the finger starts to move and ends where it stops: on the monster
+        dx, dy = 60, -140
+        tx, ty = m["x"], m["y"]
+        sx, sy = tx - dx, ty - dy
         # 1 s hold with a trembling finger, then a curved move that stops on the monster
         await page.evaluate(f"""async () => {{ ptr('pointerdown', {sx}, {sy});
             const t0 = performance.now();
