@@ -85,17 +85,6 @@ export function fillMs(power, cfg) {
   return cfg.fillSlowMs - (cfg.fillSlowMs - cfg.fillFastMs) * power;
 }
 
-/** How early or late (ms) the finger may lift around the moment the light reaches the red dot. */
-export function hitWindowMs(power, cfg) {
-  return cfg.windowWeakMs - (cfg.windowWeakMs - cfg.windowFullMs) * power;
-}
-
-/** Lifting tMs after the light started: "early", "late" or "hit". */
-export function timingOf(tMs, power, cfg) {
-  const off = tMs - fillMs(power, cfg), w = hitWindowMs(power, cfg);
-  return off < -w ? "early" : off > w ? "late" : "hit";
-}
-
 /**
  * Where a badly timed shot goes: a random point on a random side of the screen, never close to the intended
  * direction. Below shortBelow power the beam dies part of the way there. rnd: () => [0, 1).
@@ -114,14 +103,23 @@ export function wildEnd(from, intended, power, size, cfg, rnd) {
   return { x: from.x + (best.x - from.x) * f, y: from.y + (best.y - from.y) * f };
 }
 
-/** Damage of a hit: weak shots do half. */
+/**
+ * Chance (0..1) that a shot misses, from how much of the line was lit when the finger lifted (v23, owner 15 Dec):
+ * 2.5 × the part still dark. Lifting in the last 10% before the red dot = up to 25%, at 20% = 50%, 40% or more
+ * still dark = a sure miss. The light reaching the red dot before the finger lifts = a sure miss too.
+ */
+export function missChance(fill, cfg) {
+  if (fill >= 1) return 1;
+  return Math.min(1, cfg.missPerDark * (1 - Math.max(0, fill)));
+}
+
+/** Damage of a hit in health points: grows with power; full power = fullPowerHp (a quarter of a top player's health). */
 export function damageFor(power, cfg) {
-  return power < cfg.weakBelow ? 0.5 : 1;
+  return Math.max(0, Math.min(1, power)) * cfg.fullPowerHp;
 }
 
 export function quality(power, cfg) {
   if (power < cfg.minPower) return "dud";
-  if (power < cfg.weakBelow) return "weak";
   if (power >= cfg.perfectFrom) return "perfect";
   return "normal";
 }

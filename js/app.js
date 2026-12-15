@@ -10,9 +10,9 @@ import { play, say, unlockAudio } from "./sound.js";
 import { normalizePhone, playerIdForPhone } from "./account.js";
 import { MonsterBank, StepCounter } from "./monsters.js";
 import { ShotInput } from "./game/shot-input.js";
-import { damageFor, quality, linePath, pathPart, fillMs, wildEnd } from "./game/shot.js";
+import { damageFor, quality, linePath, pathPart, fillMs, wildEnd, missChance } from "./game/shot.js";
 import { Lasers } from "./render/laser.js";
-import { levelFor, maxHp, maxMana, xpFor, pvpDamage, unlocksAt, xpToReach } from "./game/progression.js";
+import { levelFor, maxHp, maxMana, xpFor, unlocksAt, xpToReach } from "./game/progression.js";
 import { ManaPool, canCast, cast, isActive } from "./game/spells.js";
 import { World3D } from "./world3d.js";
 import { SceneModel } from "./scene/scene-model.js";
@@ -1217,7 +1217,7 @@ function drawTags(ctx) {
     let title;
     if (isPlayer) {
       const w = game.wounds[t.playerId];
-      const wounded = w && now - w.lastHit < CONFIG.woundMemoryMs ? ` · ${w.damage}/${CONFIG.hitsToKill}` : "";
+      const wounded = w && now - w.lastHit < CONFIG.woundMemoryMs ? ` · −${Math.round((w.damage / maxHp(levelOf(t.playerId), CONFIG)) * 100)}%` : "";
       const lv = ` · Lv ${levelOf(t.playerId)}`;
       title = magic ? `🛡️ ${t.name}${lv}` : shielded ? `${t.name} · מוגן` : t.name + lv + wounded;
     } else {
@@ -1259,7 +1259,7 @@ function startShotInput() {
   });
 }
 
-function shotFired({ aim, power, timing }) {
+function shotFired({ aim, power, fill, timing }) {
   unlockAudio();
   if (!game.running || deadBlock()) return;
   const now = performance.now();
@@ -1272,27 +1272,32 @@ function shotFired({ aim, power, timing }) {
   flash();
   world.gun?.fire(now, power);
   shake();
-  if (timing === "hit") {
-    // the shot lands exactly on the red dot (or the screen centre when no line was drawn)
-    const target = targetUnderCrosshair(aim);
+  // v23: the red dot inside a target's frame aims it; how much of the line was lit when the finger lifted
+  // decides the chance to miss anyway (2.5 × the part still dark; the light reaching the dot first = sure miss)
+  const target = timing === "lifted" ? targetUnderCrosshair(aim) : null;
+  const chance = missChance(fill, CONFIG.shot);
+  const hit = target && Math.random() >= chance;
+  if (hit) {
     shootBullet(shotOrigin(g), aim, target, () => resolveShot(target, { damage: damageFor(power, CONFIG.shot), power }), power);
   } else {
     const from = shotOrigin(g);
-    shootBullet(from, wildEnd(from, aim, power, size, CONFIG.shot, Math.random), null, () => {
-      play("miss");
-      showFeedback(timing === "early" ? "מוקדם מדי! הרם בנקודה האדומה" : "מאוחר מדי! הרם בנקודה האדומה", "miss");
-    }, power);
+    const why = timing === "noline" ? "צייר קו מהמרכז אל המטרה ושחרר"
+      : timing === "late" ? "האור הגיע לנקודה האדומה, שחרר רגע לפני"
+      : !target ? "הנקודה האדומה לא הייתה על מטרה"
+      : chance >= 1 ? "מוקדם מדי! חכה שהאור יתקרב לנקודה"
+      : `פספוס (סיכוי פספוס ${Math.round(chance * 100)}%)`;
+    shootBullet(from, wildEnd(from, aim, power, size, CONFIG.shot, Math.random), null, () => { play("miss"); showFeedback(why, "miss"); }, power);
   }
   game.shotsFired = (game.shotsFired || 0) + 1;
   if (game.shotsFired >= 3) localStorage.setItem("facetag:shotHintDone", "1");
-  debug.set("shot", { power: +power.toFixed(2), timing, quality: q });
+  debug.set("shot", { power: +power.toFixed(2), timing, fill: +(fill || 0).toFixed(2), missChance: +chance.toFixed(2), hit: !!hit, quality: q });
 }
 
 /**
  * The line the finger draws (v22). While drawing: a faint track. Once set: ultraviolet light fills it from the
  * centre to the red dot at its end, where the finger should lift. Shared with the lesson's demo (scale).
  */
-function drawAimLine(ctx, { path, fill, onDot, state }, scale = 1) {
+function drawAimLine(ctx, { path, fill, state }, scale = 1) {
   const stroke = (p, color, width) => {
     ctx.strokeStyle = color; ctx.lineWidth = width * scale;
     ctx.beginPath(); ctx.moveTo(p[0].x, p[0].y);
@@ -1304,17 +1309,21 @@ function drawAimLine(ctx, { path, fill, onDot, state }, scale = 1) {
   ctx.lineCap = ctx.lineJoin = "round";
   stroke(path, "rgba(20,0,50,0.35)", 12);
   stroke(path, set ? "rgba(190,150,255,0.45)" : "rgba(255,255,255,0.45)", 5);
+  // the light: purple while a shot would surely miss, turning green as it nears the red dot (v23: the miss chance
+  // is 2.5 × the part still dark, so the last 40% matter)
+  const sure = set ? 1 - missChance(fill, CONFIG.shot) : 0; // 0 … 1 chance the aim holds
+  const tint = (a, k) => `rgba(${Math.round(150 - 90 * sure)},${Math.round(70 + 185 * sure)},${Math.round(255 - 140 * sure)},${a * k})`;
   if (set && fill > 0) {
     const lit = pathPart(path, fill);
     ctx.globalCompositeOperation = "lighter";
-    stroke(lit, "rgba(120,40,255,0.30)", 30);
-    stroke(lit, "rgba(150,70,255,0.55)", 17);
-    stroke(lit, "rgba(200,140,255,0.95)", 9);
+    stroke(lit, tint(0.3, 1), 30);
+    stroke(lit, tint(0.55, 1), 17);
+    stroke(lit, tint(0.95, 1), 9);
     ctx.globalCompositeOperation = "source-over";
     stroke(lit, "rgba(255,250,255,1)", 4);
   }
   // the red dot: hollow while drawing, full once the line is set, flaring at the moment to lift
-  if (onDot) { ctx.fillStyle = "rgba(255,60,70,0.4)"; ctx.beginPath(); ctx.arc(end.x, end.y, 24 * scale, 0, Math.PI * 2); ctx.fill(); }
+  if (set && fill >= 0.9) { ctx.fillStyle = `rgba(255,60,70,${0.25 + 0.3 * Math.sin(performance.now() / 40) ** 2})`; ctx.beginPath(); ctx.arc(end.x, end.y, 24 * scale, 0, Math.PI * 2); ctx.fill(); }
   ctx.beginPath(); ctx.arc(end.x, end.y, 10 * scale, 0, Math.PI * 2);
   if (set) { ctx.fillStyle = "rgb(255,35,50)"; ctx.fill(); }
   ctx.strokeStyle = set ? "white" : "rgba(255,60,70,0.9)"; ctx.lineWidth = 2.5 * scale; ctx.stroke();
@@ -1341,15 +1350,15 @@ function drawShotUI(ctx, g, sv, target, good) {
   }
   if (!localStorage.getItem("facetag:shotHintDone")) {
     ctx.font = "bold 15px -apple-system, sans-serif"; ctx.textAlign = "center";
-    ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillText("החזק לטעינה · מתח קו · הרם בנקודה האדומה", c.x + 1, g.dh - 129);
-    ctx.fillStyle = "white"; ctx.fillText("החזק לטעינה · מתח קו · הרם בנקודה האדומה", c.x, g.dh - 130);
+    ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillText("החזק לטעינה · מתח קו למטרה · הרם רגע לפני הנקודה", c.x + 1, g.dh - 129);
+    ctx.fillStyle = "white"; ctx.fillText("החזק לטעינה · מתח קו למטרה · הרם רגע לפני הנקודה", c.x, g.dh - 130);
   }
   ctx.restore();
 }
 
 /** Where shots start on screen: the pistol muzzle, or the bottom of the screen. */
 // --- learning the shot: an explanation with a moving example (first game, or "איך יורים?" on the home screen)
-const TUTORIAL_KEY = "facetag:shotTutorialSeen22";
+const TUTORIAL_KEY = "facetag:shotTutorialSeen23";
 
 function openTutorial() {
   $("tutorial").hidden = false;
@@ -1366,7 +1375,7 @@ function openTutorial() {
     return { x: center.x + (target.x - center.x) * k, y: center.y + (target.y - center.y) * k + Math.sin(k * Math.PI) * 22 };
   });
   const path = linePath(pts, center, size);
-  const lineSetAt = holdMs + drawMs + cfg.settleMs, liftAt = lineSetAt + fillMs(power, cfg), cycle = liftAt + 1500;
+  const lineSetAt = holdMs + drawMs + cfg.settleMs, liftAt = lineSetAt + fillMs(power, cfg) * 0.94, cycle = liftAt + 1500;
   const t0 = performance.now();
   const loop = now => {
     if ($("tutorial").hidden) return;
@@ -1384,11 +1393,11 @@ function openTutorial() {
       const drawn = pathPart(path, (t - holdMs) / drawMs), set = t >= lineSetAt;
       at = drawn[drawn.length - 1];
       const fill = set ? (t - lineSetAt) / fillMs(power, cfg) : 0;
-      drawAimLine(g, { path: drawn, fill, state: set ? "filling" : "drawing", onDot: false }, 0.75);
-      label = !set ? "2. מתח קו אל המטרה ועצור" : "3. האור ממלא את הקו… חכה";
+      drawAimLine(g, { path: drawn, fill, state: set ? "filling" : "drawing" }, 0.75);
+      label = !set ? "2. מתח קו עד שהנקודה על המטרה" : fill < 0.6 ? "3. האור ממלא את הקו… חכה" : "3. כמעט… (ירוק = סיכוי טוב)";
     } else if (t >= liftAt) {
-      drawAimLine(g, { path, fill: 1, state: "filling", onDot: t - liftAt < 400 }, 0.75);
-      label = "4. האור בנקודה האדומה: הרם!";
+      drawAimLine(g, { path, fill: 0.94, state: "filling" }, 0.75);
+      label = "4. הרם רגע לפני הנקודה האדומה!";
       at = null;
     }
     if (at) { g.fillStyle = "rgba(255,255,255,0.35)"; g.beginPath(); g.arc(at.x, at.y, 14, 0, Math.PI * 2); g.fill(); }
@@ -1454,9 +1463,10 @@ function resolveShot(given, { damage = 1 } = {}) {
       showFeedback(`המתן ${Math.ceil((CONFIG.sameTargetCooldownMs - (now - w.lastHit)) / 1000)} שניות`, "protected");
       return;
     }
-    // damage adds up: two weak hits (0.5 each) are one full wound
+    // damage (health points) adds up until it reaches the victim's health, which depends on his level
     const total = (w && now - w.lastHit < CONFIG.woundMemoryMs ? w.damage : 0) + damage;
-    if (total >= CONFIG.hitsToKill - 1e-6) {
+    const victimHp = maxHp(victim?.level || 1, CONFIG);
+    if (total >= victimHp - 1e-6) {
       delete game.wounds[t.playerId];
       game.protectUntil[t.playerId] = now + CONFIG.killProtectMs;
       play("kill");
@@ -1469,11 +1479,12 @@ function resolveShot(given, { damage = 1 } = {}) {
     } else {
       game.wounds[t.playerId] = { damage: total, lastHit: now };
       play("wound");
-      splatter(target.x, target.y, { size: damage < 1 ? 0.5 : 0.8, count: damage < 1 ? 10 : 18 });
-      say(damage < 1 ? "Weak hit" : "Hit! One more.");
-      showFeedback(damage < 1 ? `פגיעה חלשה ב${t.name} (חצי נזק)` : `פגעת ב${t.name}! עוד פגיעה`, "hit");
-      if (victim) fb.recordEvent(state.me, "player-wound", 0, victim, { damage }).catch(e => console.warn(e));
-      gainXp(xpFor("playerWound", { damage }, CONFIG), target.x, target.y);
+      const strong = damage >= CONFIG.shot.fullPowerHp * 0.6;
+      splatter(target.x, target.y, { size: strong ? 0.8 : 0.5, count: strong ? 18 : 10 });
+      say(strong ? "Hit!" : "Weak hit");
+      showFeedback(`פגעת ב${t.name}! ${Math.round((total / victimHp) * 100)}% מהחיים שלו`, "hit");
+      if (victim) fb.recordEvent(state.me, "player-wound", 0, victim, { hp: damage }).catch(e => console.warn(e));
+      gainXp(xpFor("playerWound", { damage: damage / CONFIG.shot.fullPowerHp }, CONFIG), target.x, target.y);
     }
     return;
   }
@@ -1520,7 +1531,7 @@ function resolveShot(given, { damage = 1 } = {}) {
   } else {
     play("monsterHit", res.pan);
     splatter(target.x, target.y, { color: "#5bd32a", size: 0.6, count: 14 });
-    showFeedback(damage < 1 ? "פגיעה חלשה, טען יותר" : "פגעת! עוד פגיעה", "hit");
+    showFeedback(`פגעת! למפלצת נשארו ${Math.max(1, Math.round((target.monster.hp / target.monster.maxHp) * 100))}%`, "hit");
   }
 }
 
@@ -1790,7 +1801,9 @@ function renderHealth() {
   el.classList.toggle("many", max > 6);
   for (let i = 0; i < max; i++) {
     const seg = document.createElement("span");
-    if (i < (game.hp ?? max)) seg.className = "on";
+    const hp = game.hp ?? max;  // health can be fractional (a hit takes power × 2.5)
+    if (i + 1 <= hp + 1e-6) seg.className = "on";
+    else if (i < hp) seg.className = "part";
     el.appendChild(seg);
   }
   el.classList.toggle("low", (game.hp ?? 4) <= 1);
@@ -1813,7 +1826,7 @@ function damagePlayer(n, source, fromNetwork = false) {
   el.classList.remove("on"); void el.offsetWidth; el.classList.add("on");
   if (!fromNetwork) { play("playerHurt", source.pan || 0); if (navigator.vibrate) navigator.vibrate(90); }
   if (game.hp <= 0) die(source);
-  else if (source.type === "monster") showFeedback(game.hp === 1 ? "נשאר לך חיים אחד! יירט את הכדורים" : "מפלצת פגעה בך!", "miss");
+  else if (source.type === "monster") showFeedback(game.hp <= 1 ? "כמעט מת! יירט את הכדורים" : "מפלצת פגעה בך!", "miss");
 }
 
 /** Dead for 30 s: can't shoot, can't be hit. */
@@ -1968,7 +1981,7 @@ function onHit(hit) {
   // only hits that just happened change your health (not old ones you hadn't seen yet)
   if (Date.now() - (hit.at || 0) < 60000) {
     if (killed) die({ type: "player", name: hit.shooterName });
-    else damagePlayer(pvpDamage(myMaxHp(), hit.damage ?? 1), { type: "player", name: hit.shooterName }, true);
+    else damagePlayer(typeof hit.hp === "number" ? hit.hp : Math.ceil(myMaxHp() / 2), { type: "player", name: hit.shooterName }, true);
   }
   play(killed ? "dead" : "hurt");
   if (state.screen === "game") {

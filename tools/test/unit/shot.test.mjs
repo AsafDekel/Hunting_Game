@@ -2,7 +2,7 @@ import "./_setup.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CONFIG } from "../../../js/config.js";
-import { powerAt, linePath, pathLength, pathPart, fillMs, hitWindowMs, timingOf, wildEnd, damageFor, quality } from "../../../js/game/shot.js";
+import { powerAt, linePath, pathLength, pathPart, fillMs, missChance, wildEnd, damageFor, quality } from "../../../js/game/shot.js";
 import { ShotInput } from "../../../js/game/shot-input.js";
 
 const C = CONFIG.shot, size = { w: 390, h: 844 }, center = { x: 195, y: 422 };
@@ -13,13 +13,24 @@ test("power charges linearly and stops at full", () => {
   assert.equal(powerAt(C.chargeMs * 3, C), 1);
 });
 
-test("damage and quality boundaries", () => {
-  assert.equal(damageFor(C.weakBelow - 0.01, C), 0.5);
-  assert.equal(damageFor(C.weakBelow, C), 1);
+test("damage grows with power: full power takes a quarter of a top player's health", () => {
+  assert.equal(damageFor(1, C), 2.5);
+  assert.equal(damageFor(0.4, C), 1);
+  assert.equal(damageFor(0, C), 0);
   assert.equal(quality(0.1, C), "dud");
-  assert.equal(quality(C.weakBelow - 0.05, C), "weak");
   assert.equal(quality(0.7, C), "normal");
   assert.equal(quality(0.96, C), "perfect");
+});
+
+test("miss chance: 2.5 × the part of the line still dark; the light reaching the dot first is a sure miss", () => {
+  const close = (a, b) => Math.abs(a - b) < 1e-9;
+  assert.ok(close(missChance(0.95, C), 0.125));
+  assert.ok(close(missChance(0.9, C), 0.25), "last 10%: up to 25%");
+  assert.ok(close(missChance(0.8, C), 0.5));
+  assert.ok(close(missChance(0.7, C), 0.75));
+  assert.equal(missChance(0.6, C), 1, "40% still dark: a sure miss");
+  assert.equal(missChance(0.2, C), 1);
+  assert.equal(missChance(1, C), 1, "reached the red dot");
 });
 
 // A fake element and clock to drive the input state machine.
@@ -78,25 +89,26 @@ test("the line has the length and the end of the finger's move, and may curve", 
   assert.ok(pathLength(v.path) > 170, "keeps the bend: " + pathLength(v.path));
 });
 
-test("lifting on the red dot lands exactly there; early, late and while drawing go wild", () => {
-  for (const [off, want] of [[0, "hit"], [-25, "hit"], [25, "hit"], [-250, "early"], [300, "late"]]) {
+test("lifting reports how much of the line was lit; lifting while drawing counts as nothing lit", () => {
+  for (const f of [0.5, 0.9, 0.99]) {
     const r = rig(); const t0 = draw(r, 1000, line(80, -120));
     const aim = r.inp.view().aim;
-    r.clock.t = t0 + fillMs(1, C) + off; r.ev("pointerup", 280, 480);
-    assert.equal(shotOf(r).length, 1);
-    assert.equal(shotOf(r)[0].timing, want, `off ${off}`);
-    assert.deepEqual(shotOf(r)[0].aim, aim);
+    r.clock.t = t0 + fillMs(1, C) * f; r.ev("pointerup", 280, 480);
+    const shot = shotOf(r)[0];
+    assert.equal(shot.timing, "lifted");
+    assert.ok(Math.abs(shot.fill - f) < 1e-9, `fill ${shot.fill}`);
+    assert.deepEqual(shot.aim, aim);
   }
   const r = rig();
   r.ev("pointerdown", 200, 600); r.clock.t = 800;
   for (const p of line(80, -120)) { r.ev("pointermove", p.x, p.y); r.clock.t += 16; }
   r.ev("pointerup", 280, 480);
-  assert.equal(shotOf(r)[0].timing, "early");
+  assert.equal(shotOf(r)[0].fill, 0);
 });
 
 test("a finger that never lifts fires a late shot once, and the lift after it does nothing", () => {
   const r = rig(); const t0 = draw(r, 1000, line(80, -120));
-  r.clock.t = t0 + fillMs(1, C) + hitWindowMs(1, C) + 1; r.inp.tick(); r.inp.tick();
+  r.clock.t = t0 + fillMs(1, C) + 1; r.inp.tick(); r.inp.tick();
   r.ev("pointerup", 280, 480);
   assert.deepEqual(shotOf(r).map(e => e.timing), ["late"]);
 });
@@ -124,9 +136,8 @@ test("sliding off the bottom cancels", () => {
   assert.ok(!events.some(e => e.aim || e === "dud"), JSON.stringify(events));
 });
 
-test("stronger = the light is faster and the window smaller", () => {
-  assert.ok(fillMs(1, C) < fillMs(0.3, C) && hitWindowMs(1, C) < hitWindowMs(0.3, C));
-  assert.equal(timingOf(fillMs(0.5, C), 0.5, C), "hit");
+test("stronger = the light is faster", () => {
+  assert.ok(fillMs(1, C) < fillMs(0.3, C));
 });
 
 test("a part of a path: ends on the path at that share of its length", () => {

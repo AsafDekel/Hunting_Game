@@ -171,6 +171,7 @@ input[type="tel"] { width: 100%; padding: 14px 16px; border-radius: 12px; border
 .hud-health.many span { width: 17px; }
 .hud-health span { width: 26px; height: 10px; border-radius: 3px; background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.4); }
 .hud-health span.on { background: linear-gradient(#7dff9a, #2ecc55); border-color: #b8ffc7; box-shadow: 0 0 6px rgba(60,255,120,.6); }
+.hud-health span.part { background: linear-gradient(90deg, #7dff9a 0 50%, rgba(255,255,255,.18) 50%); border-color: #b8ffc7; }
 .hud-health.low span.on { background: linear-gradient(#ff8a8a, #ff2d3d); border-color: #ffc2c2; animation: lowhp .6s infinite alternate; }
 @keyframes lowhp { to { opacity: .45; } }
 .hurt-layer { background: radial-gradient(circle at var(--pan, 50%) 50%, transparent 40%, rgba(220,0,30,.35) 100%); }

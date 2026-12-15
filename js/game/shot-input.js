@@ -2,12 +2,12 @@
 // light that fills the line reaches the red dot at its end.
 // States: idle → charging → drawing → filling → idle (fire / dud / cancel), plus a short lockout after an overheat.
 // It only reports intents; the game decides what a shot hits.
-import { powerAt, moveStart, hasSettled, linePath, fillMs, timingOf } from "./shot.js";
+import { powerAt, moveStart, hasSettled, linePath, fillMs } from "./shot.js";
 
 export class ShotInput {
   /**
    * el: element receiving pointer events. opts: { cfg (CONFIG.shot), canStart(e) → bool, isTagTap(x, y) → bool,
-   * onTagTap(x, y), onFire({aim, power, timing: "hit"|"early"|"late"}), onDud(), onOverheat(), onLock(power), onLineSet(power),
+   * onTagTap(x, y), onFire({aim, power, fill, timing: "lifted"|"late"|"noline"}), onDud(), onOverheat(), onLock(power), onLineSet(power),
    * size() → {w, h}, now() }
    */
   constructor(el, opts) {
@@ -64,8 +64,8 @@ export class ShotInput {
       this.fillAt = now;
       this.state = "filling";
       this.o.onLineSet?.(this.power);
-    } else if (this.state === "filling" && timingOf(now - this.fillAt, this.power, cfg) === "late") {
-      this._fire("late"); // the finger did not lift at the red dot
+    } else if (this.state === "filling" && now - this.fillAt >= fillMs(this.power, cfg)) {
+      this._fire("late", 1); // the light reached the red dot before the finger lifted: a sure miss
     }
   }
 
@@ -74,7 +74,7 @@ export class ShotInput {
     return linePath(this.points, { x: size.w / 2, y: size.h / 2 }, size);
   }
 
-  /** Live values for drawing: {state, power, center, aim, path, fill (0..1), onDot}. */
+  /** Live values for drawing: {state, power, center, aim, path, fill (0..1)}. */
   view(now = this.o.now()) {
     const size = this.o.size();
     const center = { x: size.w / 2, y: size.h / 2 };
@@ -82,7 +82,7 @@ export class ShotInput {
     if (this.state === "drawing" || this.state === "filling") {
       const filling = this.state === "filling", path = filling ? this.path : this._path(), t = filling ? now - this.fillAt : 0;
       return { state: this.state, power: this.power, center, path, aim: path[path.length - 1],
-        fill: Math.max(0, Math.min(1, t / fillMs(this.power, this.o.cfg))), onDot: filling && timingOf(t, this.power, this.o.cfg) === "hit" };
+        fill: Math.max(0, Math.min(1, t / fillMs(this.power, this.o.cfg))) };
     }
     return { state: this.state, power: 0, aim: center, center };
   }
@@ -137,18 +137,18 @@ export class ShotInput {
       const v = this.view(now);
       this._reset();
       if (v.power < this.o.cfg.minPower) this.o.onDud?.();
-      else this.o.onFire({ aim: v.aim, power: v.power, timing: "hit" }); // no line: straight to the centre
+      else this.o.onFire({ aim: v.aim, power: v.power, fill: 0, timing: "noline" }); // aiming is only by the drawn line
       return;
     }
-    const timing = st === "filling" ? timingOf(now - this.fillAt, this.power, this.o.cfg) : "early";
-    if (timing !== "hit" && this.nowPt.y > this.o.size().h * (1 - this.o.cfg.cancelZone)) { this._reset(); return; } // slid to the bottom edge = cancel
-    this._fire(timing);
+    const fill = st === "filling" ? Math.min(1, (now - this.fillAt) / fillMs(this.power, this.o.cfg)) : 0;
+    if (this.nowPt.y > this.o.size().h * (1 - this.o.cfg.cancelZone)) { this._reset(); return; } // slid to the bottom edge = cancel
+    this._fire(fill >= 1 ? "late" : "lifted", fill);
   }
 
-  _fire(timing) {
+  _fire(timing, fill) {
     const path = this.state === "filling" ? this.path : this._path(), power = this.power;
     this._reset();
-    this.o.onFire({ aim: path[path.length - 1], power, timing });
+    this.o.onFire({ aim: path[path.length - 1], power, fill, timing });
   }
 
   _overheat() {

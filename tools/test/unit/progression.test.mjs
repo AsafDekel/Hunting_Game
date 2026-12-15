@@ -2,7 +2,7 @@ import "./_setup.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CONFIG } from "../../../js/config.js";
-import { xpToNext, xpToReach, levelFor, maxHp, maxMana, xpFor, pvpDamage, unlocksAt } from "../../../js/game/progression.js";
+import { xpToNext, xpToReach, levelFor, maxHp, maxMana, xpFor, unlocksAt } from "../../../js/game/progression.js";
 import { ManaPool, canCast, cast, isActive } from "../../../js/game/spells.js";
 
 const C = CONFIG;
@@ -41,11 +41,7 @@ test("XP awards; player kills scale with the level difference", () => {
   assert.deepEqual([-10, -5, 0, 5, 20].map(kill), [15, 15, 30, 45, 60]);
 });
 
-test("player-versus-player damage: always two full hits", () => {
-  assert.equal(pvpDamage(4, 1), 2);
-  assert.equal(pvpDamage(4, 0.5), 1);
-  assert.equal(pvpDamage(7, 1), 4);
-  assert.equal(pvpDamage(10, 1), 5);
+test("unlocks", () => {
   assert.deepEqual(unlocksAt(2, C), ["invulnerable"]);
 });
 

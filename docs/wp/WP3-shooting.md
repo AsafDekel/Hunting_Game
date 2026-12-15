@@ -155,3 +155,16 @@ the line. `ShotInput` states: idle → charging → drawing → filling; `tick()
 sends no events, and touches are judged by `event.timeStamp`. `shot.js`: `moveStart`, `hasSettled`, `linePath`,
 `pathPart`, `fillMs`, `timingOf`, `wildEnd`. Removed: sweep line, spread circle, `onFizzle` (four beams now only
 when holding too long without drawing).
+
+## Changed in version 23 (owner's feedback, 15 Dec evening)
+
+- Aim = the red dot (end of the drawn line) inside a target's frame (`targetUnderCrosshair(aim)`) when the finger lifts.
+- No timing window after the dot: `missChance(fill)` = `missPerDark` (2.5) × the part of the line still dark; the light
+  reaching the dot first, or 40%+ still dark, is a sure miss. A miss is a wild shot (`wildEnd`) with a message saying why.
+  Lifting without a line is a miss ("noline"). Removed: `hitWindowMs`, `timingOf`, `windowWeakMs/FullMs`, `weakBelow`.
+- Damage in health points: `damageFor(power)` = power × `fullPowerHp` (2.5 = a quarter of a top player's 10).
+  A player dies when the damage adds up to his `maxHp(level)` (the shooter knows the victim's level); the hit record
+  carries `hp`. Monsters: `hp` = size class × `monsterHpPerUnit` (1.5). `hitsToKill` and `pvpDamage` were removed —
+  note this replaces "two hits kill anyone" (03-game-design §5): a top player now takes 4 full-power hits.
+- The light turns from purple to green as the hit chance rises; the dot flashes in the last 10%.
+- `tools/sim/aim.mjs` rewritten for this rule.

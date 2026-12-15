@@ -68,8 +68,9 @@ async def main():
         # the 2D overlay canvas alone (a page screenshot can catch an older frame on this slow machine)
         url = await page.evaluate("document.getElementById('game-canvas').toDataURL('image/png')")
         (OUT / "shooting-aim.png").write_bytes(base64.b64decode(url.split(",", 1)[1]))
-        # let go exactly when the light is at the red dot
-        await page.evaluate(f"() => {{ window.__ft.game.shot.fillAt = performance.now() - 8000; ptr('pointerup', {tx}, {ty}); }}")
+        # let go just before the light reaches the red dot (99.9% lit: miss chance 0.25%; the dice are fixed too)
+        await page.evaluate(f"""() => {{ window.__ft.game.shot.fillAt = performance.now() - 7992;
+            const r = Math.random; Math.random = () => 0.5; try {{ ptr('pointerup', {tx}, {ty}); }} finally {{ Math.random = r; }} }}""")
         await page.wait_for_timeout(120)
         beam = await page.evaluate("document.getElementById('game-canvas').toDataURL('image/png')")
         (OUT / "shooting-laser.png").write_bytes(base64.b64decode(beam.split(",", 1)[1]))
@@ -80,7 +81,7 @@ async def main():
         print("shots fired:", fired, "monster hp:", hp, "(was", m["hp"], ")")
         if fired != 1: problems.append(f"expected one shot, got {fired}")
         if not hp < m["hp"]: problems.append(f"aimed shot did not damage the monster (hp {hp})")
-        # lifting before the light reaches the dot: a wild shot to the screen's edge that hits nothing
+        # lifting with most of the line still dark (a sure miss): a wild shot to the screen's edge that hits nothing
         wild = await page.evaluate("""async () => { await sleep(600); ptr('pointerdown', 200, 600); await sleep(1000);
             for (let i = 1; i <= 10; i++) { ptr('pointermove', 200 + i * 8, 600 - i * 8); }
             for (let i = 0; i < 100 && window.__ft.game.shot.state !== 'filling'; i++) await sleep(50);

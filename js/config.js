@@ -17,7 +17,7 @@ export const firebaseConfig = {
 //    different photos scored 0.51–0.89, different people at most 0.16.
 // =====================================================================
 // Shown on the home screen. Bump on every release players can notice (see CLAUDE.md).
-export const VERSION = 22;
+export const VERSION = 23;
 
 export const CONFIG = {
   // --- recognition ---
@@ -71,7 +71,6 @@ export const CONFIG = {
 
   // --- scoring ---
   points: { playerKill: 25, npc: 1, monster: 1 },
-  hitsToKill: 2,              // a registered player must be hit twice
   sameTargetCooldownMs: 5000, // between hits on the same player (time to defend/hide)
   woundMemoryMs: 120000,      // a first hit is forgotten after 2 minutes
   killProtectMs: 30000,       // after a kill, that player can't be hit again by you for 30 s
@@ -131,12 +130,11 @@ export const CONFIG = {
     drawMaxMs: 4000,        // a line cannot be drawn for longer than this
     fillSlowMs: 1100,       // time for the light to fill the line at the weakest power...
     fillFastMs: 500,        // ...and at full power (stronger = faster = harder)
-    windowWeakMs: 95,       // lifting this much before or after the light reaches the dot still counts, weakest power...
-    windowFullMs: 32,       // ...and full power
     wildMinTurnDeg: 35,     // a wild shot leaves at least this far from the intended direction
     shortBelow: 0.25,       // below this power a wild shot dies on the way...
     shortPart: 0.45,        // ...after this part of the distance to the screen's edge
-    weakBelow: 0.60,        // below this power a hit does half damage (v19: 0.40 → 0.60, so the calm weak shot is not the best one)
+    missPerDark: 2.5,       // miss chance = 2.5 × the part of the line still dark when the finger lifts (v23, owner 15 Dec)
+    fullPowerHp: 2.5,       // health points a full-power hit takes (a quarter of a top player's 10); weaker = proportionally less
     perfectFrom: 0.95,      // a "perfect" shot: bigger effect, same damage
     cancelZone: 0.08,       // sliding into the bottom 8% of the screen and lifting = cancel
     tagTapMs: 200           // a quick tap on an NPC tag opens "is this a screen?" instead of shooting
@@ -218,6 +216,7 @@ export const CONFIG = {
   lootRadiusMeters: 200,
   lootMaxAgeMs: 6 * 3600000,
   lootRefreshMs: 20000,
+  monsterHpPerUnit: 1.5,    // monster health = its size class (1 or 2) × this: a full-power hit (2.5) kills a small one
   monsterMax: 1,            // one monster at a time
   monsterGrantMs: 60000,    // the next one comes 1 minute after the last one died (v20; was 5 minutes)
   stepBonusMs: 1500,        // each step while walking brings the next one 1.5 s sooner

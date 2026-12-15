@@ -7,7 +7,7 @@ Keys not marked exist today with the value shown. Change a number here first, th
 
 | Target | How it is recognised | Hits to kill | Points | XP (new, WP5) |
 |---|---|---|---|---|
-| Registered player | face identity (ArcFace) on a tracked person | 2.0 damage (`hitsToKill`), at least 5 s apart (`sameTargetCooldownMs`) | 25 (`points.playerKill`) + up to 5 stolen (`stealPoints`) | wound 5, kill 30 |
+| Registered player | face identity (ArcFace) on a tracked person | damage in health points adds up to his `maxHp(level)` (v23), at least 5 s apart (`sameTargetCooldownMs`) | 25 (`points.playerKill`) + up to 5 stolen (`stealPoints`) | wound 5 × power, kill 30 |
 | NPC (unregistered person with a body) | person track without identity | 1 hit of any strength | 1 (`points.npc`) | 4 |
 | Monster | virtual | its hp: jelly 1, slime 1, puffer 1, imp 2 | 1 (`points.monster`) | 10 |
 | Loot monster (carries stolen points) | virtual, gold bag | at least 2 hp | 1 + the stolen points | 15 |
@@ -36,11 +36,11 @@ Phone held normally. One finger. Replaces the timing bar and the hand gesture.
 | Overheat | holding without sliding longer than this cancels the shot, 0.6 s lockout. Shown as a misfire: four beams, one to a random point on each side of the screen (v20) | `shot.overheatMs` | 2500 ms |
 | Line set (v22) | the finger stayed within `settlePx` for `settleMs` (or drew for `drawMaxMs`) | `shot.settlePx`, `shot.settleMs`, `shot.drawMaxMs` | 8 px, 220 ms, 4000 ms |
 | Fill time | time for the light to fill the whole line, weakest → full power, whatever its length | `shot.fillSlowMs`, `shot.fillFastMs` | 1100 → 500 ms |
-| Hit window | lifting this much before or after the light reaches the dot = hit, exactly on the dot (no random spread) | `shot.windowWeakMs`, `shot.windowFullMs` | ±95 → ±32 ms |
+| Miss chance (v23) | the red dot must be inside a target's frame when the finger lifts; then miss chance = 2.5 × the part of the line still dark; the light reaching the dot first, or 40%+ still dark, is a sure miss | `shot.missPerDark` | 2.5 |
 | Wild shot | lifted early, or not lifted by the end of the window (fires by itself): a random point on a random side of the screen, at least `wildMinTurnDeg` off the intended direction, hits nothing | `shot.wildMinTurnDeg` | 35° |
 | Short wild shot | below this power a wild shot covers only part of the way to the edge | `shot.shortBelow`, `shot.shortPart` | 0.25, 0.45 |
 | Lift without a line | the shot goes to the screen centre (unchanged) | — | — |
-| Damage | weak if `p < shot.weakBelow` → 0.5; otherwise 1.0 | `shot.weakBelow` | 0.60 (v19; was 0.40) |
+| Damage (v23) | power × 2.5 health points (a quarter of a top player's 10) | `shot.fullPowerHp` | 2.5 |
 | Perfect | `p ≥ shot.perfectFrom` and the bullet hits: louder sound, bigger impact, **no** extra damage | `shot.perfectFrom` | 0.95 |
 | Rate | minimum time between shots | `attemptCooldownMs` | 400 → 500 ms |
 | Cancel | slide into the bottom 8% of the screen and lift | `shot.cancelZone` | 0.08 |
@@ -48,10 +48,11 @@ Phone held normally. One finger. Replaces the timing bar and the hand gesture.
 What this gives the player (the owner's intent): the line shows exactly where the shot will land and the red dot
 shows when to lift. Full power fills faster and forgives less; weak power is easy but does half damage.
 
-**Difficulty:** `tools/sim/aim.mjs` simulates a player whose line ends σ 10 px from the target and who lifts with
-timing noise σ 50 ms. Monster's body (radius 25 px): full power 46%, p = 0.7: 66%, p = 0.45 (half damage): 78%.
-Head (15 px): 32 / 46 / 55%. This is easier than the 1-in-3-to-5 target of 14 Dec, on purpose: the owner found v21
-unclear. To make it harder, shrink `windowFullMs`. Change these numbers only together with a new simulation run.
+**Difficulty (v23):** `tools/sim/aim.mjs` simulates a player whose red dot lands σ 10 px from the target's centre and
+who lifts at the best planned moment (about 88–92% lit) with timing noise σ. σ 50 ms, monster's body (radius 25 px):
+full power 55%, p = 0.7: 64%, p = 0.45: 68%; head (15 px): 39 / 44 / 48%. σ 80 ms: body 41 / 51 / 56%, head 29 / 36 / 39%.
+Easier than before, as the owner asked; stronger shots do more damage but are harder to time. To make it harder,
+raise `missPerDark` or lower `fillFastMs`. Change these numbers only together with a new simulation run.
 
 The shot is drawn as a laser beam (`CONFIG.laser`, `js/render/laser.js`): width at the muzzle 8 → 30 px with power,
 the far end 0.4 of that; it flares in 60 ms (the hit is judged then), holds 160 ms, fades in 280 ms.
@@ -90,7 +91,7 @@ silhouette of a surface seen from above (the "monster inside the bed" bug).
 |---|---|---|
 | Max health | from level, §5 | 4 at level 1 |
 | Monster ball hit | — | 1 |
-| Hit by a player | `ceil(maxHp / 2)` — two player hits always kill a full-health player, at any level | `pvpDamage` in `js/game/progression.js` |
+| Hit by a player (v23) | the shooter's power × 2.5 health points (`damageFor`). Level 1 (4 health) falls to 2 full-power hits, a top player (10) to 4. This replaced "two hits always kill" at the owner's request (15 Dec). | `shot.fullPowerHp` |
 | Healing | `regenMs` | +1 per 30 s without damage |
 | Dead time | `deadMs` | 30 s: cannot shoot, cannot be hit, cannot cast |
 | Points stolen on death | `stealPoints` | up to 5, never below 0 |

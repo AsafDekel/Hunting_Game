@@ -549,6 +549,8 @@ export class World3D {
     m.dist = rand(2.6, 4.2);
     m.rise = 0;
     m.spec = this.thingSpec(kind);
+    m.hp = m.hp * this.cfg.monsterHpPerUnit; // size class → health points (shots take power × fullPowerHp)
+    m.maxHp = m.hp;
     m.spot = spot;
     m.nextShot = performance.now() + rand(...this.cfg.monsterFirstShotMs);
     if (loot) this.setLoot(m, loot.id, loot.points);
@@ -948,7 +950,7 @@ export class World3D {
   /** The monster carries stolen points: a gold bag spins over its head. */
   setLoot(m, id, points) {
     m.loot = { id, points };
-    m.hp = Math.max(m.hp, 2);
+    m.hp = Math.max(m.hp, 2 * this.cfg.monsterHpPerUnit);
     if (m.lootMesh) return;
     const bag = new THREE.Group();
     const gold = new THREE.MeshStandardMaterial({ color: 0xffc23a, metalness: 0.9, roughness: 0.25, emissive: 0x553300, emissiveIntensity: 0.4 });

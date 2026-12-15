@@ -52,11 +52,6 @@ export function xpFor(event, ctx, cfg) {
   }
 }
 
-/** Health a player loses from a player hit: half of his own max (rounded up) × shot damage, at least 1. */
-export function pvpDamage(victimMaxHp, shotDamage) {
-  return Math.max(1, Math.round(Math.ceil(victimMaxHp / 2) * shotDamage));
-}
-
 /** What a level-up gives, for the banner. */
 export function unlocksAt(level, cfg) {
   return Object.entries(cfg.spells).filter(([, s]) => s.level === level).map(([id]) => id);
