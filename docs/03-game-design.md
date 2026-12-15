@@ -33,9 +33,9 @@ Phone held normally. One finger. Replaces the timing bar and the hand gesture.
 | Lock | power locks when the finger has moved this far from where it went down | `shot.lockPx` | 14 px |
 | Dud | lifting below this power fires nothing (soft click) | `shot.minPower` | 0.15 |
 | Overheat | holding without sliding longer than this cancels the shot, 0.6 s lockout. Shown as a misfire: four beams, one to a random point on each side of the screen (v20) | `shot.overheatMs` | 2500 ms |
-| Aim window | after the slide starts you must lift within this time, or the shot is lost (no waiting for the swing to settle) | `shot.aimMs` | 1000 ms |
-| Aim point | hidden after `shot.trainingShots` (15) guided shots (v20: an explanation with a moving example opens in the first game; "איך יורים?" on the home screen repeats both); nothing on screen shows it then. Where the finger sends it = centre + gain(p) × finger travel, at most reach(p) from the centre | `shot.aimGainMin/Max`, `shot.reachMinPx/MaxPx` | gain 0.55 → 1.25; reach 60 → 320 px |
-| Swing | at the slide the hidden point gets a push along the slide (`shot.glideKick` × (0.5 + 0.5p) px/s) and swings around where the finger sends it (`shot.glideOmega` 10 rad/s, ≈ 0.6 s a swing); damping `glideDampMin + (glideDampMax − glideDampMin)(1 − p)²` | `shot.glideKick`, `shot.glideDampMin/Max` | 900 px/s; 0.03 → 0.35 |
+| Aim window | after the slide starts you must lift within this time, or the shot breaks up (four beams) | `shot.aimMs` | 2400 ms |
+| Aim line (v21, owner 15 Dec) | direction = from where the finger pressed to where it is now (it can still steer); a line from the screen centre in that direction grows from 0 to full reach and shrinks back, again and again; the shot lands at its tip when the finger lifts. Visible all the time | `shot.reachMinPx/MaxPx` | reach 60 → 320 px |
+| Line speed | time from 0 to full reach, weakest → full power: stronger = faster = harder | `shot.sweepSlowMs`, `shot.sweepFastMs` | 700 → 260 ms |
 | Offset `o` | marker distance from centre ÷ half the screen width (0 = centre, 1 = screen edge) | — | — |
 | Spread radius | `shot.spreadBasePx + shot.spreadK × p × o × halfWidth`; the bullet lands at a random point inside this circle around the marker | `shot.spreadBasePx`, `shot.spreadK` | 6 px, 0.12 |
 | Damage | weak if `p < shot.weakBelow` → 0.5; otherwise 1.0 | `shot.weakBelow` | 0.60 (v19; was 0.40) |
@@ -48,12 +48,11 @@ a target near the edge needs less power or turning the phone toward it; too litt
 hits but does half damage. The circle drawn around the marker shows the current spread, so the
 trade-off is visible before lifting.
 
-**Difficulty target (owner, 14 Dec):** after learning the technique about 1 shot in 3–5 hits; the centre is precise,
-the moment of letting go decides. `tools/sim/aim.mjs` simulates a player who has learned the best moment, with
-human timing noise σ 50–70 ms and finger error 5 px + 6%, hit radius 25 px. With the v19 numbers:
-full power 37–52% at 30 px from the centre, 30–36% at 90 px, 16–21% at 160 px; p = 0.7: 58–72%, 45–52%, 23–29%;
-p = 0.45 (half damage): 91–96%, 73–82%, 41–50%. Moving targets and a moving phone make real play harder.
-Change these numbers only together with a new run of the simulation.
+**Difficulty target (owner, 14 Dec):** after learning the technique about 1 shot in 3–5 hits. `tools/sim/aim.mjs`
+simulates a player who slides in the right direction (σ 3°) and lets go with timing noise σ (ms). With the v21 numbers,
+σ 50 ms, hitting a monster's body (radius 25 px) at 30 / 90 / 160 px from the centre: full power 31 / 29 / 24%,
+p = 0.7: 56 / 54 / 47%, p = 0.45 (half damage): 84 / 80 / 83%. A head (radius 15 px): full power 19 / 14 / 10%,
+p = 0.7: 37 / 28 / 21%. Change these numbers only together with a new run of the simulation.
 
 The shot is drawn as a laser beam (`CONFIG.laser`, `js/render/laser.js`): width at the muzzle 8 → 30 px with power,
 the far end 0.4 of that; it flares in 60 ms (the hit is judged then), holds 160 ms, fades in 280 ms.

@@ -141,3 +141,9 @@ and distance are known; swipe direction is compared with it using the compass he
 - Tuned with `tools/sim/aim.mjs` (numbers in `03-game-design.md` §2).
 - New laser rifle without hands; it follows the phone's tilt and roll (`ViewGun.update`, `pitch`/`roll`).
 - Virtual props (plants, crates, barrels, the crate cover for monsters) were removed from `world3d.js`.
+
+## Changed in version 21 (owner's feedback, 15 Dec)
+
+"It just moves in circles." The hidden swinging point (glide, kick, training shots) was replaced by a visible aim
+line: `sweepLength`, `sweepHalfMs`, `slideDir`, `aimAlong` in `shot.js`; `ShotInput.view()` returns `dir` and `len`;
+`drawAimLine` in `app.js` draws it (and the lesson's demo). Tuned with the rewritten `tools/sim/aim.mjs`.

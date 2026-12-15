@@ -37,21 +37,21 @@ async def main():
         m = await page.evaluate("""() => { const w = window.__ft.world, m = w.monsters[0]; m.hp = 2; m.nextTeleport = 1e15; m.nextShot = 1e15;
             const v = w.view(); const p = v.project(m.group.position.clone().setY(m.spec.topY * 0.85)); return { x: p.x, y: p.y, hp: m.hp }; }""")
         print("monster head on screen:", m)
-        # slide from a start point so that the circle (centre + gain × travel) lands on the monster
+        # slide toward the monster (the direction is press point → finger), then let go when the line's tip is on it
         # Pointer events are sent from inside the page: this machine renders slowly, and real mouse moves arrive
         # late and merged, which says nothing about the game. Timing is still real (setTimeout in the page).
         await page.evaluate("""() => { const el = document.getElementById('screen-game');
             window.ptr = (type, x, y) => el.querySelector('#game-canvas').dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, clientX: x, clientY: y }));
             window.sleep = ms => new Promise(r => setTimeout(r, ms));
-            // this machine draws ~3 frames a second: give time, and make the hidden aim settle (no push, full damping),
-            // so this test checks the plumbing; the difficulty is covered by unit tests and tools/sim/aim.mjs
-            Object.assign(window.__ft.config.shot, { aimMs: 8000, glideKick: 0, glideDampMin: 1, glideDampMax: 1 }); }""")
+            // this machine draws ~3 frames a second: give time. The moment of letting go is set exactly below, so this
+            // test checks the plumbing; the difficulty is covered by unit tests and tools/sim/aim.mjs
+            Object.assign(window.__ft.config.shot, { aimMs: 8000 }); }""")
         sx, sy = 195, 650
-        gain = await page.evaluate("window.__ft.config.shot.aimGainMax")
-        tx, ty = sx + (m["x"] - 195) / gain, sy + (m["y"] - 422) / gain
+        dist = ((m["x"] - 195) ** 2 + (m["y"] - 422) ** 2) ** 0.5 or 1
+        tx, ty = sx + (m["x"] - 195) / dist * 40, sy + (m["y"] - 422) / dist * 40
         await page.evaluate(f"""async () => {{ ptr('pointerdown', {sx}, {sy}); await sleep(1000);
-            ptr('pointermove', {sx}, {sy} - 20); ptr('pointermove', {tx}, {ty}); }}""")
-        await page.wait_for_timeout(1200)  # the circle slides to where the finger sends it (and swings at full power)
+            ptr('pointermove', {tx}, {ty}); }}""")
+        await page.wait_for_timeout(300)
         aim = await page.evaluate("window.__ft.game.shot.view()")
         print("aiming:", aim["state"], "power", round(aim["power"], 2), "marker", aim["aim"])
         if aim["state"] != "aiming" or aim["power"] < 0.9: problems.append(f"no full-power aim: {aim}")
@@ -62,7 +62,11 @@ async def main():
         url = await page.evaluate("document.getElementById('game-canvas').toDataURL('image/png')")
         (OUT / "shooting-aim.png").write_bytes(base64.b64decode(url.split(",", 1)[1]))
         # the impact lands exactly on the marker in this test (the spread itself is covered by unit tests)
-        await page.evaluate(f"() => {{ const r = Math.random; Math.random = () => 0; try {{ ptr('pointerup', {tx}, {ty}); }} finally {{ Math.random = r; }} }}")
+        # let go exactly when the tip is on the monster: set the slide's start time to match (first sweep out)
+        await page.evaluate(f"""() => {{ const s = window.__ft.game.shot, c = window.__ft.config.shot;
+            const half = c.sweepSlowMs - (c.sweepSlowMs - c.sweepFastMs) * s.power, reach = c.reachMinPx + (c.reachMaxPx - c.reachMinPx) * s.power;
+            s.lockAt = performance.now() - half * Math.min(1, {dist} / reach);
+            const r = Math.random; Math.random = () => 0; try {{ ptr('pointerup', {tx}, {ty}); }} finally {{ Math.random = r; }} }}""")
         await page.wait_for_timeout(120)
         beam = await page.evaluate("document.getElementById('game-canvas').toDataURL('image/png')")
         (OUT / "shooting-laser.png").write_bytes(base64.b64decode(beam.split(",", 1)[1]))
@@ -77,9 +81,9 @@ async def main():
         await page.evaluate("async () => { await sleep(600); ptr('pointerdown', 200, 600); ptr('pointerup', 200, 600); }")
         if await page.evaluate("window.__ft.game.shotsFired || 0") != fired: problems.append("a quick tap fired a shot")
         # overheat: hold 3 s without moving → cancelled, nothing fired
-        st = await page.evaluate("async () => { await sleep(600); ptr('pointerdown', 200, 600); await sleep(3000); const s = window.__ft.game.shot.state; ptr('pointerup', 200, 600); return s; }")
+        st = await page.evaluate("async () => { await sleep(600); ptr('pointerdown', 200, 600); await sleep(2700); window.__beams = window.__ft.game.lasers.list.length; const s = window.__ft.game.shot.state; ptr('pointerup', 200, 600); return s; }")
         if st != "idle": problems.append(f"no overheat after 3 s (state {st})")
-        beams = await page.evaluate("window.__ft.game.lasers.list.length")
+        beams = await page.evaluate("window.__beams")
         print("beams after a held-too-long shot:", beams)
         if beams < 4: problems.append(f"misfire did not split into 4 beams ({beams})")
         if await page.evaluate("window.__ft.game.shotsFired || 0") != fired: problems.append("overheat still fired")

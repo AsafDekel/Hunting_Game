@@ -1,7 +1,7 @@
 // Pointer handling for charge-and-swipe: press to charge, slide (without lifting) to aim, lift to fire.
 // States: idle → charging → aiming → idle (fire / dud / cancel), plus a short lockout after an overheat.
 // It only reports intents; the game decides what a shot hits.
-import { powerAt, aimPoint, glideStep, glideKickFor } from "./shot.js";
+import { powerAt, sweepLength, slideDir, aimAlong } from "./shot.js";
 
 export class ShotInput {
   /**
@@ -37,16 +37,16 @@ export class ShotInput {
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
 
-  /** Live values for drawing: {state, power, aim, center}. */
+  /** Live values for drawing: {state, power, aim, center, dir, len, reach}. */
   view(now = this.o.now()) {
     const size = this.o.size();
     const center = { x: size.w / 2, y: size.h / 2 };
     if (this.state === "charging") return { state: "charging", power: powerAt(now - this.downAt, this.o.cfg), aim: center, center };
     if (this.state === "aiming") {
-      const target = aimPoint(center, this.downPt, this.nowPt, this.o.cfg, size, this.power);
-      if (now > this.glideAt) { this.glide = glideStep(this.glide, target, now - this.glideAt, this.power, this.o.cfg); this.glideAt = now; }
-      const aim = { x: Math.max(8, Math.min(size.w - 8, this.glide.x)), y: Math.max(8, Math.min(size.h - 8, this.glide.y)) };
-      return { state: "aiming", power: this.power, aim, target, center };
+      // direction: from where the finger pressed to where it is now (it can still steer); length: back and forth
+      this.dir = slideDir(this.downPt, this.nowPt) || this.dir;
+      const len = sweepLength(now - this.lockAt, this.power, this.o.cfg);
+      return { state: "aiming", power: this.power, aim: aimAlong(center, this.dir, len, size), center, dir: this.dir, len };
     }
     return { state: this.state, power: 0, aim: center, center };
   }
@@ -69,17 +69,12 @@ export class ShotInput {
     this.nowPt = this._pt(e);
     if (this.state === "charging" && Math.hypot(this.nowPt.x - this.downPt.x, this.nowPt.y - this.downPt.y) >= this.o.cfg.lockPx) {
       this.power = powerAt(this.o.now() - this.downAt, this.o.cfg);
-      const size = this.o.size();
-      // the hidden aim point starts at the centre with a push along the slide: it swings past the target and back,
-      // and the player must learn when to let go (nothing on screen shows where it is)
-      const dx = this.nowPt.x - this.downPt.x, dy = this.nowPt.y - this.downPt.y, dl = Math.hypot(dx, dy) || 1;
-      const kick = glideKickFor(this.power, this.o.cfg);
-      this.glide = { x: size.w / 2, y: size.h / 2, vx: dx / dl * kick, vy: dy / dl * kick };
-      this.glideAt = this.o.now();
+      this.dir = slideDir(this.downPt, this.nowPt);
+      this.lockAt = this.o.now();
       this.state = "aiming";
       this.o.onLock?.(this.power);
       clearTimeout(this._timer);
-      this._timer = setTimeout(() => this._fizzle(), this.o.cfg.aimMs); // held too long after the slide: the shot is lost
+      this._timer = setTimeout(() => this._fizzle(), this.o.cfg.aimMs); // held too long after the slide: the shot breaks up
     }
   }
 

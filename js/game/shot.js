@@ -5,50 +5,35 @@ export function powerAt(heldMs, cfg) {
   return Math.max(0, Math.min(1, heldMs / cfg.chargeMs));
 }
 
-/** How far the circle is pushed per pixel of finger travel: weak shots move it less (they cannot reach far). */
-export function aimGainFor(power, cfg) {
-  return cfg.aimGainMin + (cfg.aimGainMax - cfg.aimGainMin) * power;
-}
-
 /** How far from the centre a shot of this power can reach (px): weak shots do not get to far targets. */
 export function reachFor(power, cfg) {
   return cfg.reachMinPx + (cfg.reachMaxPx - cfg.reachMinPx) * power;
 }
 
-/** Where the finger is sending the shot: the screen centre moved by gain(power) × finger travel, at most reach(power) away, inside the screen. */
-export function aimPoint(center, downPt, nowPt, cfg, size, power = 1) {
-  const g = aimGainFor(power, cfg);
-  let dx = (nowPt.x - downPt.x) * g, dy = (nowPt.y - downPt.y) * g;
-  const d = Math.hypot(dx, dy), reach = reachFor(power, cfg);
-  if (d > reach) { dx *= reach / d; dy *= reach / d; }
-  return { x: Math.max(8, Math.min(size.w - 8, center.x + dx)), y: Math.max(8, Math.min(size.h - 8, center.y + dy)) };
-}
-
-/** The push the shot gets when the slide starts (px/s, along the slide): it swings past the target and back. */
-export function glideKickFor(power, cfg) {
-  return cfg.glideKick * (0.5 + 0.5 * power);
-}
-
-/** Damping of the sliding circle: 1 = stops exactly where the finger sends it, lower = slides past and swings. */
-export function glideDamping(power, cfg) {
-  const q = 1 - power;                     // squared: only clearly weak shots settle down
-  return cfg.glideDampMin + (cfg.glideDampMax - cfg.glideDampMin) * q * q;
+/** Time (ms) the aim line takes to grow from the centre to full reach (and the same to shrink back). Stronger = faster. */
+export function sweepHalfMs(power, cfg) {
+  return cfg.sweepSlowMs - (cfg.sweepSlowMs - cfg.sweepFastMs) * power;
 }
 
 /**
- * The circle slides toward the target like a weight on a spring: g = { x, y, vx, vy }. Strong shots are
- * damped less, so the circle overshoots and swings ("out of control"). Fixed sub-steps: same result at any frame rate.
+ * The aim line "charges" back and forth (v21, owner 15 Dec): after the slide starts, its length goes
+ * 0 → reach → 0 → reach … The shot lands at the tip when the finger lets go. t: ms since the slide started.
  */
-export function glideStep(g, target, dtMs, power, cfg) {
-  const w = cfg.glideOmega, z = glideDamping(power, cfg);
-  let { x, y, vx, vy } = g;
-  for (let left = Math.min(dtMs, 1000); left > 0; left -= 8) {
-    const h = Math.min(8, left) / 1000;
-    vx += (w * w * (target.x - x) - 2 * z * w * vx) * h;
-    vy += (w * w * (target.y - y) - 2 * z * w * vy) * h;
-    x += vx * h; y += vy * h;
-  }
-  return { x, y, vx, vy };
+export function sweepLength(tMs, power, cfg) {
+  const half = sweepHalfMs(power, cfg), reach = reachFor(power, cfg);
+  const ph = (Math.max(0, tMs) / half) % 2;
+  return reach * (ph <= 1 ? ph : 2 - ph);
+}
+
+/** Direction of the slide (unit vector from where the finger pressed to where it is now), or null if it has not moved. */
+export function slideDir(downPt, nowPt) {
+  const dx = nowPt.x - downPt.x, dy = nowPt.y - downPt.y, d = Math.hypot(dx, dy);
+  return d < 1 ? null : { x: dx / d, y: dy / d };
+}
+
+/** The tip of the aim line: from the centre along dir, len px long, kept 8 px inside the screen. */
+export function aimAlong(center, dir, len, size) {
+  return { x: Math.max(8, Math.min(size.w - 8, center.x + dir.x * len)), y: Math.max(8, Math.min(size.h - 8, center.y + dir.y * len)) };
 }
 
 /** How far the marker is from the centre: 0 at the centre, 1 at half the screen width. */

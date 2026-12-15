@@ -17,7 +17,7 @@ export const firebaseConfig = {
 //    different photos scored 0.51–0.89, different people at most 0.16.
 // =====================================================================
 // Shown on the home screen. Bump on every release players can notice (see CLAUDE.md).
-export const VERSION = 20;
+export const VERSION = 21;
 
 export const CONFIG = {
   // --- recognition ---
@@ -120,21 +120,18 @@ export const CONFIG = {
     minPower: 0.15,         // lifting below this power fires nothing
     overheatMs: 2500,       // holding without sliding this long cancels the shot...
     overheatLockMs: 600,    // ...and blocks the next one this long
-    aimMs: 1000,            // after the slide starts you must let go within this time, or the shot is lost (no waiting it out)
-    glideKick: 900,         // px/s push along the slide at full power (half of it at zero): the hidden aim swings past and back
-    reachMinPx: 60, reachMaxPx: 320, // how far from the centre a shot can land, weakest → full power
-    aimGainMin: 0.55,       // circle travel per finger pixel at the weakest shot (it cannot reach far)...
-    aimGainMax: 1.25,       // ...and at full power
-    glideOmega: 10,         // swing speed of the hidden aim around where the finger sends it (rad/s: one swing ≈ 0.6 s)
-    glideDampMin: 0.03,     // at full power it keeps swinging (timing decides)...
-    glideDampMax: 0.35,     // ...weak shots calm down sooner (but reach less far and, below weakBelow, do half damage)
+    aimMs: 2400,            // after the slide starts you must let go within this time, or the shot breaks up (four beams)
+    // aim (v21, owner 15 Dec): direction = from where the finger pressed to where it is; the aim line then grows and
+    // shrinks back and forth along it, and the shot lands at its tip when the finger lets go. Stronger = faster = harder.
+    reachMinPx: 60, reachMaxPx: 320, // the line's full length, weakest → full power (weak shots do not reach far)
+    sweepSlowMs: 700,       // time from the centre to full length at the weakest power...
+    sweepFastMs: 260,       // ...and at full power
     spreadBasePx: 6,        // smallest spread circle (px)
     spreadK: 0.12,          // spread grows with power × distance from the screen centre
     weakBelow: 0.60,        // below this power a hit does half damage (v19: 0.40 → 0.60, so the calm weak shot is not the best one)
     perfectFrom: 0.95,      // a "perfect" shot: bigger effect, same damage
     cancelZone: 0.08,       // sliding into the bottom 8% of the screen and lifting = cancel
-    tagTapMs: 200,          // a quick tap on an NPC tag opens "is this a screen?" instead of shooting
-    trainingShots: 15       // the first shots show the hidden aim point (yellow) so the player sees the swing
+    tagTapMs: 200           // a quick tap on an NPC tag opens "is this a screen?" instead of shooting
   },
 
   // --- AR world ---

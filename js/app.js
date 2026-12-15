@@ -10,7 +10,7 @@ import { play, say, unlockAudio } from "./sound.js";
 import { normalizePhone, playerIdForPhone } from "./account.js";
 import { MonsterBank, StepCounter } from "./monsters.js";
 import { ShotInput } from "./game/shot-input.js";
-import { spreadPx, offsetOf, impactPoint, damageFor, quality, aimGainFor, glideKickFor, glideStep } from "./game/shot.js";
+import { spreadPx, offsetOf, impactPoint, damageFor, quality, reachFor, sweepLength } from "./game/shot.js";
 import { Lasers } from "./render/laser.js";
 import { levelFor, maxHp, maxMana, xpFor, pvpDamage, unlocksAt, xpToReach } from "./game/progression.js";
 import { ManaPool, canCast, cast, isActive } from "./game/spells.js";
@@ -1278,15 +1278,29 @@ function shotFired({ aim, power }) {
   // the beam goes to where the shot landed (not to the target's centre): you see how close it was
   shootBullet(shotOrigin(g), hit, target, () => resolveShot(target, { damage: damageFor(power, CONFIG.shot), power }), power);
   game.shotsFired = (game.shotsFired || 0) + 1;
-  if (training()) {
-    localStorage.setItem(TRAIN_KEY, String(trainingCount() + 1));
-    if (!training()) setTimeout(() => showBanner("סיימת אימון! מעכשיו בלי הסימון הצהוב — תסמוך על התזמון"), 900);
-  }
   if (game.shotsFired >= 3) localStorage.setItem("facetag:shotHintDone", "1");
   debug.set("shot", { power: +power.toFixed(2), offset: +offsetOf(aim, { x: g.dw / 2, y: g.dh / 2 }, size).toFixed(2), spreadPx: Math.round(spread), quality: q });
 }
 
-/** Charge ring at the centre, then the aim marker with its spread circle and a streak from the muzzle. */
+/**
+ * The aim line (v21): a faint track to full reach along the slide direction, and the live line that grows and
+ * shrinks along it. The shot lands at its tip when the finger lets go. Shared with the lesson's demo.
+ */
+function drawAimLine(ctx, c, dir, len, reach, power) {
+  const end = { x: c.x + dir.x * reach, y: c.y + dir.y * reach }, tip = { x: c.x + dir.x * len, y: c.y + dir.y * len };
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "rgba(255,255,255,0.18)"; ctx.lineWidth = 8;
+  ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(end.x, end.y); ctx.stroke();
+  const col = power >= 0.95 ? "255,200,70" : power >= CONFIG.shot.weakBelow ? "120,230,255" : "170,170,190";
+  ctx.strokeStyle = `rgba(${col},0.95)`; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(tip.x, tip.y); ctx.stroke();
+  ctx.fillStyle = "white";
+  ctx.beginPath(); ctx.arc(tip.x, tip.y, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = `rgba(${col},1)`; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(tip.x, tip.y, 9, 0, Math.PI * 2); ctx.stroke();
+}
+
+/** Charge ring at the centre, then (after the slide) the aim line that grows and shrinks. */
 function drawShotUI(ctx, g, sv, target, good) {
   const c = { x: g.dw / 2, y: g.dh / 2 };
   const color = target ? (good ? "57,255,122" : "255,59,79") : "255,255,255";
@@ -1302,25 +1316,7 @@ function drawShotUI(ctx, g, sv, target, good) {
     ctx.beginPath(); ctx.arc(c.x, c.y, 26, 0, Math.PI * 2); ctx.stroke();
     ctx.strokeStyle = full ? `rgba(255,${200 + Math.sin(performance.now() / 60) * 55},80,1)` : "rgba(120,230,255,0.95)";
     ctx.beginPath(); ctx.arc(c.x, c.y, 26, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * sv.power); ctx.stroke();
-    // After the slide nothing shows where the shot will land — except while training (the first shots):
-    // then the hidden point and where the finger sends it are drawn, so the player sees the swing.
-    if (sv.state === "aiming" && training()) {
-      if (sv.target) {
-        ctx.strokeStyle = "rgba(255,255,255,0.5)"; ctx.lineWidth = 2; ctx.setLineDash([4, 4]);
-        ctx.beginPath(); ctx.arc(sv.target.x, sv.target.y, 12, 0, Math.PI * 2); ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      ctx.strokeStyle = "rgba(255,210,60,0.95)"; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(sv.aim.x, sv.aim.y, 10, 0, Math.PI * 2); ctx.stroke();
-      ctx.fillStyle = "rgba(255,210,60,1)";
-      ctx.beginPath(); ctx.arc(sv.aim.x, sv.aim.y, 3.5, 0, Math.PI * 2); ctx.fill();
-    }
-  }
-  if (training()) {
-    const left = CONFIG.shot.trainingShots - trainingCount();
-    ctx.font = "bold 13px -apple-system, sans-serif"; ctx.textAlign = "center";
-    ctx.fillStyle = "rgba(255,210,60,0.95)";
-    ctx.fillText(`אימון: הסימון הצהוב ייעלם בעוד ${left} יריות`, c.x, g.dh - 108);
+    if (sv.state === "aiming" && sv.dir) drawAimLine(ctx, c, sv.dir, sv.len, reachFor(sv.power, CONFIG.shot), sv.power);
   }
   if (!localStorage.getItem("facetag:shotHintDone")) {
     ctx.font = "bold 15px -apple-system, sans-serif"; ctx.textAlign = "center";
@@ -1331,10 +1327,8 @@ function drawShotUI(ctx, g, sv, target, good) {
 }
 
 /** Where shots start on screen: the pistol muzzle, or the bottom of the screen. */
-// --- learning the shot: an explanation with a moving example, then guided shots, then nothing on screen
-const TRAIN_KEY = "facetag:trainingShots", TUTORIAL_KEY = "facetag:shotTutorialSeen";
-const trainingCount = () => Number(localStorage.getItem(TRAIN_KEY) || 0);
-const training = () => trainingCount() < CONFIG.shot.trainingShots;
+// --- learning the shot: an explanation with a moving example (first game, or "איך יורים?" on the home screen)
+const TUTORIAL_KEY = "facetag:shotTutorialSeen";
 
 function openTutorial() {
   $("tutorial").hidden = false;
@@ -1343,51 +1337,41 @@ function openTutorial() {
   cv.width = 280 * dpr; cv.height = 210 * dpr;
   const g = cv.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const cfg = CONFIG.shot, center = { x: 140, y: 150 }, target = { x: 175, y: 55 }, size = { w: 280, h: 210 };
-  let t0 = performance.now();
+  const cfg = CONFIG.shot, center = { x: 140, y: 150 }, target = { x: 185, y: 52 };
+  const power = 0.75, scale = 0.42;          // the demo is drawn at 42% of the real screen size
+  const dist = Math.hypot(target.x - center.x, target.y - center.y);
+  const dir = { x: (target.x - center.x) / dist, y: (target.y - center.y) / dist };
+  const t0 = performance.now(), cycle = 4200;
   const loop = now => {
     if ($("tutorial").hidden) return;
-    const t = (now - t0) % 3200;
+    const t = (now - t0) % cycle, holdMs = cfg.chargeMs * power;
     g.clearRect(0, 0, 280, 210);
-    // the target
     g.fillStyle = "rgba(120,255,140,0.25)"; g.strokeStyle = "rgba(120,255,140,0.9)"; g.lineWidth = 2;
-    g.beginPath(); g.arc(target.x, target.y, 16, 0, Math.PI * 2); g.fill(); g.stroke();
-    // 0–0.9 s: holding, the ring fills
-    const power = Math.min(1, t / cfg.chargeMs);
+    g.beginPath(); g.arc(target.x, target.y, 14, 0, Math.PI * 2); g.fill(); g.stroke();
+    const p = Math.min(power, t / cfg.chargeMs);
     g.strokeStyle = "rgba(255,255,255,0.25)"; g.lineWidth = 4;
-    g.beginPath(); g.arc(center.x, center.y, 16, 0, Math.PI * 2); g.stroke();
-    g.strokeStyle = power >= 1 ? "rgba(255,210,80,1)" : "rgba(120,230,255,0.95)";
-    g.beginPath(); g.arc(center.x, center.y, 16, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * power); g.stroke();
-    let label = "1. החזק: הטבעת מתמלאת";
-    if (t > cfg.chargeMs) {
-      // the finger slides toward the target; the yellow point is pushed past it and swings back
-      const ts = t - cfg.chargeMs, gain = aimGainFor(1, cfg);
-      const f = Math.min(1, ts / 140), slide = { x: (target.x - center.x) / gain * f, y: (target.y - center.y) / gain * f };
-      const cycle = Math.floor((now - t0) / 3200);
-      if (!openTutorial.sim || openTutorial.sim.cycle !== cycle) {
-        const d = Math.hypot(target.x - center.x, target.y - center.y), k = glideKickFor(1, cfg);
-        openTutorial.sim = { cycle, x: center.x, y: center.y, vx: (target.x - center.x) / d * k, vy: (target.y - center.y) / d * k, at: ts };
-      }
-      const s = openTutorial.sim;
-      const goal = { x: center.x + slide.x * gain, y: center.y + slide.y * gain };
-      Object.assign(s, glideStep(s, goal, ts - s.at, 1, cfg)); s.at = ts;
-      const finger = { x: 200 + slide.x * 0.6, y: 195 + slide.y * 0.6 };
-      g.fillStyle = "rgba(255,255,255,0.35)"; g.beginPath(); g.arc(finger.x, finger.y, 9, 0, Math.PI * 2); g.fill();
-      const on = Math.hypot(s.x - target.x, s.y - target.y) < 16;
-      g.strokeStyle = on ? "rgba(120,255,140,1)" : "rgba(255,210,60,0.95)"; g.lineWidth = 3;
-      g.beginPath(); g.arc(s.x, s.y, 8, 0, Math.PI * 2); g.stroke();
-      label = on ? "3. עכשיו! שחרר" : ts < 250 ? "2. החלק לכיוון המטרה" : "הנקודה עוברת את המטרה וחוזרת…";
+    g.beginPath(); g.arc(center.x, center.y, 14, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = "rgba(120,230,255,0.95)";
+    g.beginPath(); g.arc(center.x, center.y, 14, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p); g.stroke();
+    let label = "1. החזק: הטבעת מתמלאת. עצור כשתרצה";
+    const finger = { x: 205, y: 192 };
+    if (t > holdMs) {
+      const ts = t - holdMs, f = Math.min(1, ts / 150);
+      finger.x += dir.x * 30 * f; finger.y += dir.y * 30 * f;
+      const len = sweepLength(ts, power, cfg) * scale;
+      drawAimLine(g, center, dir, len, reachFor(power, cfg) * scale, power);
+      const on = Math.abs(len - dist) < 12;
+      label = ts < 300 ? "2. החלק לכיוון המטרה" : on ? "3. עכשיו! שחרר" : "הקו גדל ומתכווץ… חכה לרגע הנכון";
     }
-    g.fillStyle = "white"; g.font = "bold 15px -apple-system, sans-serif"; g.textAlign = "center"; g.direction = "rtl";
+    g.fillStyle = "rgba(255,255,255,0.4)"; g.beginPath(); g.arc(finger.x, finger.y, 9, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "white"; g.font = "bold 14px -apple-system, sans-serif"; g.textAlign = "center"; g.direction = "rtl";
     g.fillText(label, 140, 205);
     requestAnimationFrame(loop);
   };
-  openTutorial.sim = null;
   requestAnimationFrame(loop);
 }
 $("btn-tutorial-ok").onclick = () => { $("tutorial").hidden = true; };
-$("btn-how-to-shoot").onclick = () => { localStorage.setItem(TRAIN_KEY, "0"); localStorage.removeItem(TUTORIAL_KEY); showFeedbackHome(); };
-function showFeedbackHome() { $("btn-how-to-shoot").textContent = "✓ ההסבר והאימון יופיעו במשחק הבא"; }
+$("btn-how-to-shoot").onclick = () => { localStorage.removeItem(TUTORIAL_KEY); $("btn-how-to-shoot").textContent = "✓ ההסבר יופיע במשחק הבא"; };
 
 /** A shot gone wrong (held too long): it breaks into four beams, one toward each side of the screen, at random points. */
 function misfire() {
