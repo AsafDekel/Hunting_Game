@@ -17,7 +17,7 @@ export const firebaseConfig = {
 //    different photos scored 0.51–0.89, different people at most 0.16.
 // =====================================================================
 // Shown on the home screen. Bump on every release players can notice (see CLAUDE.md).
-export const VERSION = 23;
+export const VERSION = 24;
 
 export const CONFIG = {
   // --- recognition ---

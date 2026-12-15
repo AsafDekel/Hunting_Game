@@ -1407,7 +1407,7 @@ function openTutorial() {
   };
   requestAnimationFrame(loop);
 }
-$("btn-tutorial-ok").onclick = () => { $("tutorial").hidden = true; };
+$("btn-tutorial-ok").onclick = $("btn-tutorial-close").onclick = () => { $("tutorial").hidden = true; };
 $("btn-how-to-shoot").onclick = () => { localStorage.removeItem(TUTORIAL_KEY); $("btn-how-to-shoot").textContent = "✓ ההסבר יופיע במשחק הבא"; };
 
 /** A shot gone wrong (held too long): it breaks into four beams, one toward each side of the screen, at random points. */

@@ -231,7 +231,14 @@ input[type="tel"] { width: 100%; padding: 14px 16px; border-radius: 12px; border
 .spawn-btn { font-size: 22px; }
 
 /* shooting tutorial (v20) */
-.tutorial .modal-box { max-width: 340px; gap: 10px; text-align: right; }
+/* v24: the lesson did not fit a small iPhone screen and its button was out of reach — it now scrolls,
+   and the button stays pinned at the bottom of the box */
+.tutorial { padding: max(10px, env(safe-area-inset-top)) 10px max(10px, env(safe-area-inset-bottom)); }
+.tutorial .modal-box { max-width: 340px; gap: 10px; text-align: right; padding: 14px 16px 0; max-height: 100%;
+  overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; position: relative; }
+.tutorial #btn-tutorial-ok { position: sticky; bottom: 0; margin: 4px -16px 0; border-radius: 0 0 18px 18px; padding: 16px; z-index: 1; }
+.tutorial-close { position: absolute; top: 8px; left: 8px; width: 36px; height: 36px; border-radius: 50%; padding: 0; font-size: 18px; z-index: 2; }
+@media (max-height: 760px) { .game canvas.tutorial-demo { width: 224px; height: 168px; } .tutorial h2 { font-size: 20px; } .tutorial-steps { font-size: 14px; } }
 .tutorial h2 { text-align: center; font-size: 24px; }
 .game canvas.tutorial-demo { position: static; inset: auto; width: 280px; height: 210px; align-self: center; background: rgba(0,0,0,.35); border-radius: 14px; }
 .tutorial-steps { margin: 0; padding-right: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 15px; line-height: 1.4; }
