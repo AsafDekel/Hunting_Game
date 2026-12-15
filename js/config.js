@@ -17,7 +17,7 @@ export const firebaseConfig = {
 //    different photos scored 0.51–0.89, different people at most 0.16.
 // =====================================================================
 // Shown on the home screen. Bump on every release players can notice (see CLAUDE.md).
-export const VERSION = 21;
+export const VERSION = 22;
 
 export const CONFIG = {
   // --- recognition ---
@@ -116,18 +116,26 @@ export const CONFIG = {
   },
   shot: {
     chargeMs: 900,          // holding still this long = full power
-    lockPx: 14,             // the finger moved this far: power is locked, aiming starts
+    // "the finger really moved" (v22): it got lockPx away from where it was lockWindowMs ago. The jitter of a pressing
+    // thumb is a few px; before v22 any 14 px of drift ended the charge and full power was hard to reach.
+    lockPx: 30, lockWindowMs: 250,
+    startPx: 8,             // the move began when the finger got this far; the power is the charge at that moment
     minPower: 0.15,         // lifting below this power fires nothing
     overheatMs: 2500,       // holding without sliding this long cancels the shot...
     overheatLockMs: 600,    // ...and blocks the next one this long
-    aimMs: 2400,            // after the slide starts you must let go within this time, or the shot breaks up (four beams)
-    // aim (v21, owner 15 Dec): direction = from where the finger pressed to where it is; the aim line then grows and
-    // shrinks back and forth along it, and the shot lands at its tip when the finger lets go. Stronger = faster = harder.
-    reachMinPx: 60, reachMaxPx: 320, // the line's full length, weakest → full power (weak shots do not reach far)
-    sweepSlowMs: 700,       // time from the centre to full length at the weakest power...
-    sweepFastMs: 260,       // ...and at full power
-    spreadBasePx: 6,        // smallest spread circle (px)
-    spreadK: 0.12,          // spread grows with power × distance from the screen centre
+    // aim (v22, owner 15 Dec): the finger draws the line (any length, may curve). When it stops, light fills the whole
+    // line up to a red dot at its end. Lifting on the dot = the shot lands there; otherwise it goes wild.
+    pointStepPx: 4,         // a new point of the line every this many px
+    settlePx: 8, settleMs: 220, // the finger stayed within settlePx for settleMs: the line is finished
+    maxEventLagMs: 400,     // a touch event delivered up to this late is judged by the time it really happened
+    drawMaxMs: 4000,        // a line cannot be drawn for longer than this
+    fillSlowMs: 1100,       // time for the light to fill the line at the weakest power...
+    fillFastMs: 500,        // ...and at full power (stronger = faster = harder)
+    windowWeakMs: 95,       // lifting this much before or after the light reaches the dot still counts, weakest power...
+    windowFullMs: 32,       // ...and full power
+    wildMinTurnDeg: 35,     // a wild shot leaves at least this far from the intended direction
+    shortBelow: 0.25,       // below this power a wild shot dies on the way...
+    shortPart: 0.45,        // ...after this part of the distance to the screen's edge
     weakBelow: 0.60,        // below this power a hit does half damage (v19: 0.40 → 0.60, so the calm weak shot is not the best one)
     perfectFrom: 0.95,      // a "perfect" shot: bigger effect, same damage
     cancelZone: 0.08,       // sliding into the bottom 8% of the screen and lifting = cancel

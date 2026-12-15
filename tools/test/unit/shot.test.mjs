@@ -2,7 +2,7 @@ import "./_setup.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CONFIG } from "../../../js/config.js";
-import { powerAt, reachFor, sweepHalfMs, sweepLength, slideDir, aimAlong, offsetOf, spreadPx, impactPoint, damageFor, quality } from "../../../js/game/shot.js";
+import { powerAt, linePath, pathLength, pathPart, fillMs, hitWindowMs, timingOf, wildEnd, damageFor, quality } from "../../../js/game/shot.js";
 import { ShotInput } from "../../../js/game/shot-input.js";
 
 const C = CONFIG.shot, size = { w: 390, h: 844 }, center = { x: 195, y: 422 };
@@ -13,24 +13,6 @@ test("power charges linearly and stops at full", () => {
   assert.equal(powerAt(C.chargeMs * 3, C), 1);
 });
 
-test("spread: the worked examples of the design doc", () => {
-  const at = o => ({ x: center.x + o * 195, y: center.y });
-  const r = (p, o) => Math.round(spreadPx(p, offsetOf(at(o), center, size), size, C));
-  assert.equal(r(1, 0), 6);
-  assert.equal(r(1, 0.5), Math.round(6 + C.spreadK * 0.5 * 195));
-  assert.equal(r(0.5, 0.5), Math.round(6 + C.spreadK * 0.25 * 195));
-  assert.equal(r(1, 1), Math.round(6 + C.spreadK * 195));
-});
-
-test("impact stays inside the circle", () => {
-  let seed = 5;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < 1000; i++) {
-    const p = impactPoint(center, 40, rnd);
-    assert.ok(Math.hypot(p.x - center.x, p.y - center.y) <= 40 + 1e-9);
-  }
-});
-
 test("damage and quality boundaries", () => {
   assert.equal(damageFor(C.weakBelow - 0.01, C), 0.5);
   assert.equal(damageFor(C.weakBelow, C), 1);
@@ -38,9 +20,6 @@ test("damage and quality boundaries", () => {
   assert.equal(quality(C.weakBelow - 0.05, C), "weak");
   assert.equal(quality(0.7, C), "normal");
   assert.equal(quality(0.96, C), "perfect");
-  assert.deepEqual(slideDir({ x: 0, y: 0 }, { x: 0, y: 0 }), null);
-  assert.deepEqual(slideDir({ x: 0, y: 0 }, { x: 3, y: 4 }), { x: 0.6, y: 0.8 });
-  assert.equal(aimAlong(center, { x: 1, y: 0 }, 999, size).x, 390 - 8, "kept inside the screen");
 });
 
 // A fake element and clock to drive the input state machine.
@@ -50,25 +29,82 @@ function rig(opts = {}) {
     getBoundingClientRect: () => ({ left: 0, top: 0 }) };
   const clock = { t: 0 };
   const events = [];
-  const inp = new ShotInput(el, { cfg: { ...C, overheatMs: 1e9, aimMs: 1e9 }, now: () => clock.t, size: () => size,
+  const inp = new ShotInput(el, { cfg: { ...C, overheatMs: 1e9 }, now: () => clock.t, size: () => size,
     canStart: () => true, isTagTap: () => !!opts.tag, onTagTap: () => events.push("tag"), onFire: e => events.push(e),
     onDud: () => events.push("dud"), onOverheat: () => events.push("overheat"), onLock: () => events.push("lock") });
   const ev = (type, x, y) => listeners[type]({ pointerId: 1, clientX: x, clientY: y, target: {} });
   return { inp, ev, clock, events };
 }
 
-test("press, hold, slide, lift = one shot with the power at the slide", () => {
-  const { ev, clock, events } = rig();
-  ev("pointerdown", 200, 600);
-  clock.t = 450; ev("pointermove", 230, 600); // locks at half power
-  clock.t = 1500; ev("pointermove", 240, 590);
-  ev("pointerup", 240, 590);
-  const shot = events.find(e => e.aim);
-  assert.ok(shot, JSON.stringify(events));
-  assert.equal(shot.power, 0.5);
-  // let go 1050 ms after the slide started: the tip is that far along the back-and-forth, in the slide's direction
-  const d = slideDir({ x: 200, y: 600 }, { x: 240, y: 590 }), len = sweepLength(1050, 0.5, C);
-  assert.ok(Math.abs(shot.aim.x - (195 + d.x * len)) < 1e-6 && Math.abs(shot.aim.y - (422 + d.y * len)) < 1e-6, `tip of the line: ${JSON.stringify(shot.aim)}`);
+// Holds until `hold` ms, draws through pts (one every 16 ms), rests until the line is set. Returns the time it was set.
+function draw(r, hold, pts, from = { x: 200, y: 600 }) {
+  r.ev("pointerdown", from.x, from.y);
+  r.clock.t = hold;
+  for (const p of pts) { r.ev("pointermove", p.x, p.y); r.inp.tick(); r.clock.t += 16; }
+  for (let i = 0; i < 200 && r.inp.state !== "filling"; i++) { r.inp.tick(); r.clock.t += 4; }
+  assert.equal(r.inp.state, "filling");
+  return r.inp.fillAt;
+}
+const line = (dx, dy, n = 12) => Array.from({ length: n }, (_, i) => ({ x: 200 + dx * (i + 1) / n, y: 600 + dy * (i + 1) / n }));
+const shotOf = r => r.events.filter(e => e.aim);
+
+test("jitter and slow creep of the pressing finger do not stop the charge: full power is reached", () => {
+  const r = rig();
+  r.ev("pointerdown", 200, 600);
+  for (let t = 16; t <= 1600; t += 16) { // trembles ±6 px and creeps 25 px altogether
+    r.clock.t = t; r.ev("pointermove", 200 + Math.sin(t) * 6 + t / 64, 600 + Math.cos(t * 1.7) * 6); r.inp.tick();
+    assert.equal(r.inp.state, "charging", `at ${t} ms`);
+  }
+  assert.equal(r.inp.view().power, 1);
+  r.inp.destroy(); // stops the overheat timer
+});
+
+test("the power is the charge when the move began, not when it was recognised", () => {
+  const r = rig();
+  draw(r, C.chargeMs / 2, line(100, -60));
+  assert.ok(Math.abs(r.inp.power - 0.5) < 0.04, String(r.inp.power));
+});
+
+test("the line has the length and the end of the finger's move, and may curve", () => {
+  for (const [dx, dy] of [[60, -20], [-120, -150]]) {
+    const r = rig(); draw(r, 700, line(dx, dy));
+    const end = r.inp.view().aim;
+    assert.ok(Math.hypot(end.x - (195 + dx), end.y - (422 + dy)) < C.pointStepPx + C.startPx, JSON.stringify(end));
+  }
+  const r = rig();
+  draw(r, 700, Array.from({ length: 30 }, (_, i) => { const a = (i + 1) / 30 * Math.PI; return { x: 200 + 60 - 60 * Math.cos(a), y: 600 - 60 * Math.sin(a) }; }));
+  const v = r.inp.view();
+  assert.ok(Math.hypot(v.aim.x - 315, v.aim.y - 422) < C.pointStepPx + C.startPx);
+  assert.ok(pathLength(v.path) > 170, "keeps the bend: " + pathLength(v.path));
+});
+
+test("lifting on the red dot lands exactly there; early, late and while drawing go wild", () => {
+  for (const [off, want] of [[0, "hit"], [-25, "hit"], [25, "hit"], [-250, "early"], [300, "late"]]) {
+    const r = rig(); const t0 = draw(r, 1000, line(80, -120));
+    const aim = r.inp.view().aim;
+    r.clock.t = t0 + fillMs(1, C) + off; r.ev("pointerup", 280, 480);
+    assert.equal(shotOf(r).length, 1);
+    assert.equal(shotOf(r)[0].timing, want, `off ${off}`);
+    assert.deepEqual(shotOf(r)[0].aim, aim);
+  }
+  const r = rig();
+  r.ev("pointerdown", 200, 600); r.clock.t = 800;
+  for (const p of line(80, -120)) { r.ev("pointermove", p.x, p.y); r.clock.t += 16; }
+  r.ev("pointerup", 280, 480);
+  assert.equal(shotOf(r)[0].timing, "early");
+});
+
+test("a finger that never lifts fires a late shot once, and the lift after it does nothing", () => {
+  const r = rig(); const t0 = draw(r, 1000, line(80, -120));
+  r.clock.t = t0 + fillMs(1, C) + hitWindowMs(1, C) + 1; r.inp.tick(); r.inp.tick();
+  r.ev("pointerup", 280, 480);
+  assert.deepEqual(shotOf(r).map(e => e.timing), ["late"]);
+});
+
+test("moving the finger after the line is set does not change it", () => {
+  const r = rig(); const t0 = draw(r, 1000, line(80, -120)); const aim = r.inp.view().aim;
+  r.clock.t = t0 + 100; r.ev("pointermove", 100, 300);
+  assert.deepEqual(r.inp.view().aim, aim);
 });
 
 test("a short press fires nothing (dud); a quick tap on a tag is a tag tap", () => {
@@ -88,31 +124,31 @@ test("sliding off the bottom cancels", () => {
   assert.ok(!events.some(e => e.aim || e === "dud"), JSON.stringify(events));
 });
 
-
-
-test("holding too long after the slide loses the shot", async () => {
-  const listeners = {};
-  const el = { addEventListener: (t, f) => (listeners[t] = f), removeEventListener() {}, setPointerCapture() {}, getBoundingClientRect: () => ({ left: 0, top: 0 }) };
-  let t = 0; const events = [];
-  const inp = new ShotInput(el, { cfg: { ...C, aimMs: 30, overheatMs: 1e9 }, now: () => t, size: () => size, canStart: () => true,
-    isTagTap: () => false, onFire: e => events.push(e), onFizzle: () => events.push("fizzle") });
-  listeners.pointerdown({ pointerId: 1, clientX: 200, clientY: 600, target: {} });
-  t = 900; listeners.pointermove({ pointerId: 1, clientX: 230, clientY: 600 });
-  await new Promise(r => setTimeout(r, 60));
-  t = 1500; listeners.pointerup({ pointerId: 1, clientX: 230, clientY: 600 });
-  assert.deepEqual(events, ["fizzle"]);
-  void inp;
+test("stronger = the light is faster and the window smaller", () => {
+  assert.ok(fillMs(1, C) < fillMs(0.3, C) && hitWindowMs(1, C) < hitWindowMs(0.3, C));
+  assert.equal(timingOf(fillMs(0.5, C), 0.5, C), "hit");
 });
 
-test("the aim line grows to full reach and back; stronger shots sweep faster and reach further", () => {
-  for (const p of [0.3, 1]) {
-    const half = sweepHalfMs(p, C), reach = reachFor(p, C);
-    assert.equal(sweepLength(0, p, C), 0);
-    assert.ok(Math.abs(sweepLength(half / 2, p, C) - reach / 2) < 1e-9);
-    assert.ok(Math.abs(sweepLength(half, p, C) - reach) < 1e-9);
-    assert.ok(Math.abs(sweepLength(half * 1.5, p, C) - reach / 2) < 1e-9, "on its way back");
-    assert.ok(Math.abs(sweepLength(half * 2, p, C)) < 1e-9);
+test("a part of a path: ends on the path at that share of its length", () => {
+  const p = linePath([{ x: 0, y: 0 }, { x: 100, y: 0 }], center, size), half = pathPart(p, 0.5);
+  assert.deepEqual(half[half.length - 1], { x: 245, y: 422 });
+  assert.equal(pathLength(pathPart(p, 1)), 100);
+  assert.equal(linePath([{ x: 0, y: 0 }, { x: 900, y: 0 }], center, size)[1].x, 382, "kept inside the screen");
+});
+
+test("wild shots reach every side of the screen, never toward the target; under a quarter power they die on the way", () => {
+  let seed = 9;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const from = { x: 150, y: 520 }, sides = { up: 0, right: 0, down: 0, left: 0 };
+  const onEdge = p => Math.abs(p.y) < 1e-6 ? "up" : Math.abs(p.x - size.w) < 1e-6 ? "right" : Math.abs(p.y - size.h) < 1e-6 ? "down" : Math.abs(p.x) < 1e-6 ? "left" : null;
+  const turn = (a, b) => { const d = Math.atan2(a.y - from.y, a.x - from.x) - Math.atan2(b.y - from.y, b.x - from.x); return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180 / Math.PI; };
+  for (let i = 0; i < 2000; i++) {
+    const target = { x: rnd() * size.w, y: rnd() * size.h };
+    const p = wildEnd(from, target, 0.25 + rnd() * 0.75, size, C, rnd);
+    const side = onEdge(p); assert.ok(side, JSON.stringify(p)); sides[side]++;
+    assert.ok(turn(p, target) >= C.wildMinTurnDeg - 1e-6);
+    const q = wildEnd(from, target, 0.24, size, C, rnd);
+    assert.equal(onEdge(q), null, "short"); assert.ok(turn(q, target) >= C.wildMinTurnDeg - 1e-6);
   }
-  assert.ok(sweepHalfMs(1, C) < sweepHalfMs(0.3, C) / 2);
-  assert.ok(reachFor(1, C) > reachFor(0.3, C) * 2);
+  for (const k in sides) assert.ok(sides[k] > 250, JSON.stringify(sides));
 });

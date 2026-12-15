@@ -23,36 +23,35 @@ protected from the same shooter for 30 s (`killProtectMs`); a first wound is for
 Phone held normally. One finger. Replaces the timing bar and the hand gesture.
 
 1. **Press and hold** anywhere on the game view (not on a button or a tag): the weapon charges.
-2. **Without lifting, slide** the finger: power locks, an aim marker leaves the screen centre and follows
-   the slide (amplified). Turning the phone still moves the world under the marker.
-3. **Lift** to fire at the marker.
+2. **Without lifting, draw a line** with a clear move of the finger: power locks. The line starts at the screen
+   centre and copies the finger's path 1:1 (any length, may curve). When the finger stops, the line is set.
+3. Ultraviolet light fills the line up to a **red dot** at its end. **Lift** when it gets there: the shot lands on
+   the dot. Early or late: the shot goes wild.
 
 | Quantity | Rule | Key (new, WP3) | Value |
 |---|---|---|---|
 | Power `p` | rises linearly 0 → 1 while holding still | `shot.chargeMs` | 900 ms to full |
-| Lock | power locks when the finger has moved this far from where it went down | `shot.lockPx` | 14 px |
+| Lock (v22) | the finger got `lockPx` away from where it was `lockWindowMs` ago; jitter and slow creep never count. The power is the charge when that move began (`startPx`), never below `minPower` | `shot.lockPx`, `shot.lockWindowMs`, `shot.startPx` | 30 px, 250 ms, 8 px |
 | Dud | lifting below this power fires nothing (soft click) | `shot.minPower` | 0.15 |
 | Overheat | holding without sliding longer than this cancels the shot, 0.6 s lockout. Shown as a misfire: four beams, one to a random point on each side of the screen (v20) | `shot.overheatMs` | 2500 ms |
-| Aim window | after the slide starts you must lift within this time, or the shot breaks up (four beams) | `shot.aimMs` | 2400 ms |
-| Aim line (v21, owner 15 Dec) | direction = from where the finger pressed to where it is now (it can still steer); a line from the screen centre in that direction grows from 0 to full reach and shrinks back, again and again; the shot lands at its tip when the finger lifts. Visible all the time | `shot.reachMinPx/MaxPx` | reach 60 → 320 px |
-| Line speed | time from 0 to full reach, weakest → full power: stronger = faster = harder | `shot.sweepSlowMs`, `shot.sweepFastMs` | 700 → 260 ms |
-| Offset `o` | marker distance from centre ÷ half the screen width (0 = centre, 1 = screen edge) | — | — |
-| Spread radius | `shot.spreadBasePx + shot.spreadK × p × o × halfWidth`; the bullet lands at a random point inside this circle around the marker | `shot.spreadBasePx`, `shot.spreadK` | 6 px, 0.12 |
+| Line set (v22) | the finger stayed within `settlePx` for `settleMs` (or drew for `drawMaxMs`) | `shot.settlePx`, `shot.settleMs`, `shot.drawMaxMs` | 8 px, 220 ms, 4000 ms |
+| Fill time | time for the light to fill the whole line, weakest → full power, whatever its length | `shot.fillSlowMs`, `shot.fillFastMs` | 1100 → 500 ms |
+| Hit window | lifting this much before or after the light reaches the dot = hit, exactly on the dot (no random spread) | `shot.windowWeakMs`, `shot.windowFullMs` | ±95 → ±32 ms |
+| Wild shot | lifted early, or not lifted by the end of the window (fires by itself): a random point on a random side of the screen, at least `wildMinTurnDeg` off the intended direction, hits nothing | `shot.wildMinTurnDeg` | 35° |
+| Short wild shot | below this power a wild shot covers only part of the way to the edge | `shot.shortBelow`, `shot.shortPart` | 0.25, 0.45 |
+| Lift without a line | the shot goes to the screen centre (unchanged) | — | — |
 | Damage | weak if `p < shot.weakBelow` → 0.5; otherwise 1.0 | `shot.weakBelow` | 0.60 (v19; was 0.40) |
 | Perfect | `p ≥ shot.perfectFrom` and the bullet hits: louder sound, bigger impact, **no** extra damage | `shot.perfectFrom` | 0.95 |
 | Rate | minimum time between shots | `attemptCooldownMs` | 400 → 500 ms |
 | Cancel | slide into the bottom 8% of the screen and lift | `shot.cancelZone` | 0.08 |
 
-What this gives the player (the owner's intent): full power is only accurate near the centre;
-a target near the edge needs less power or turning the phone toward it; too little power still
-hits but does half damage. The circle drawn around the marker shows the current spread, so the
-trade-off is visible before lifting.
+What this gives the player (the owner's intent): the line shows exactly where the shot will land and the red dot
+shows when to lift. Full power fills faster and forgives less; weak power is easy but does half damage.
 
-**Difficulty target (owner, 14 Dec):** after learning the technique about 1 shot in 3–5 hits. `tools/sim/aim.mjs`
-simulates a player who slides in the right direction (σ 3°) and lets go with timing noise σ (ms). With the v21 numbers,
-σ 50 ms, hitting a monster's body (radius 25 px) at 30 / 90 / 160 px from the centre: full power 31 / 29 / 24%,
-p = 0.7: 56 / 54 / 47%, p = 0.45 (half damage): 84 / 80 / 83%. A head (radius 15 px): full power 19 / 14 / 10%,
-p = 0.7: 37 / 28 / 21%. Change these numbers only together with a new run of the simulation.
+**Difficulty:** `tools/sim/aim.mjs` simulates a player whose line ends σ 10 px from the target and who lifts with
+timing noise σ 50 ms. Monster's body (radius 25 px): full power 46%, p = 0.7: 66%, p = 0.45 (half damage): 78%.
+Head (15 px): 32 / 46 / 55%. This is easier than the 1-in-3-to-5 target of 14 Dec, on purpose: the owner found v21
+unclear. To make it harder, shrink `windowFullMs`. Change these numbers only together with a new simulation run.
 
 The shot is drawn as a laser beam (`CONFIG.laser`, `js/render/laser.js`): width at the muzzle 8 → 30 px with power,
 the far end 0.4 of that; it flares in 60 ms (the hit is judged then), holds 160 ms, fades in 280 ms.

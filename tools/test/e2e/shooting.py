@@ -37,7 +37,7 @@ async def main():
         m = await page.evaluate("""() => { const w = window.__ft.world, m = w.monsters[0]; m.hp = 2; m.nextTeleport = 1e15; m.nextShot = 1e15;
             const v = w.view(); const p = v.project(m.group.position.clone().setY(m.spec.topY * 0.85)); return { x: p.x, y: p.y, hp: m.hp }; }""")
         print("monster head on screen:", m)
-        # slide toward the monster (the direction is press point → finger), then let go when the line's tip is on it
+        # draw a line whose end is on the monster, then let go when the light is at the red dot
         # Pointer events are sent from inside the page: this machine renders slowly, and real mouse moves arrive
         # late and merged, which says nothing about the game. Timing is still real (setTimeout in the page).
         await page.evaluate("""() => { const el = document.getElementById('screen-game');
@@ -45,28 +45,31 @@ async def main():
             window.sleep = ms => new Promise(r => setTimeout(r, ms));
             // this machine draws ~3 frames a second: give time. The moment of letting go is set exactly below, so this
             // test checks the plumbing; the difficulty is covered by unit tests and tools/sim/aim.mjs
-            Object.assign(window.__ft.config.shot, { aimMs: 8000 }); }""")
+            Object.assign(window.__ft.config.shot, { fillFastMs: 8000, fillSlowMs: 8000 }); }""")
         sx, sy = 195, 650
-        dist = ((m["x"] - 195) ** 2 + (m["y"] - 422) ** 2) ** 0.5 or 1
-        tx, ty = sx + (m["x"] - 195) / dist * 40, sy + (m["y"] - 422) / dist * 40
-        await page.evaluate(f"""async () => {{ ptr('pointerdown', {sx}, {sy}); await sleep(1000);
-            ptr('pointermove', {tx}, {ty}); }}""")
-        await page.wait_for_timeout(300)
+        dx, dy = m["x"] - 195, m["y"] - 422
+        tx, ty = sx + dx, sy + dy
+        # 1 s hold with a trembling finger, then a curved move that stops on the monster
+        await page.evaluate(f"""async () => {{ ptr('pointerdown', {sx}, {sy});
+            const t0 = performance.now();
+            for (let i = 0; performance.now() - t0 < 1000; i++) {{ await sleep(40); ptr('pointermove', {sx} + (i % 2 ? 6 : -6), {sy} + (i % 3) * 4); }}
+            window.__held = window.__ft.game.shot.state;
+            for (let i = 1; i <= 15; i++) {{ const k = i / 15; ptr('pointermove', {sx} + {dx} * k + Math.sin(k * Math.PI) * 45, {sy} + {dy} * k); }} }}""")
+        held = await page.evaluate("window.__held")
+        if held != "charging": problems.append(f"a trembling finger ended the charge ({held})")
+        await page.wait_for_function("window.__ft.game.shot.state === 'filling'", timeout=10000)
         aim = await page.evaluate("window.__ft.game.shot.view()")
         print("aiming:", aim["state"], "power", round(aim["power"], 2), "marker", aim["aim"])
-        if aim["state"] != "aiming" or aim["power"] < 0.9: problems.append(f"no full-power aim: {aim}")
+        if aim["state"] != "filling" or aim["power"] < 0.9: problems.append(f"no full-power aim: {aim}")
         frames = await page.evaluate("""async () => { let n = 0; const f = () => { n++; if (n < 1e6) requestAnimationFrame(f); }; requestAnimationFrame(f);
             await sleep(700); const k = n; n = 1e6; return k; }""")
         print("frames drawn in 0.7 s while aiming:", frames)
+        await page.evaluate("async () => { window.__ft.game.shot.fillAt = performance.now() - 5000; await sleep(700); }")
         # the 2D overlay canvas alone (a page screenshot can catch an older frame on this slow machine)
         url = await page.evaluate("document.getElementById('game-canvas').toDataURL('image/png')")
         (OUT / "shooting-aim.png").write_bytes(base64.b64decode(url.split(",", 1)[1]))
-        # the impact lands exactly on the marker in this test (the spread itself is covered by unit tests)
-        # let go exactly when the tip is on the monster: set the slide's start time to match (first sweep out)
-        await page.evaluate(f"""() => {{ const s = window.__ft.game.shot, c = window.__ft.config.shot;
-            const half = c.sweepSlowMs - (c.sweepSlowMs - c.sweepFastMs) * s.power, reach = c.reachMinPx + (c.reachMaxPx - c.reachMinPx) * s.power;
-            s.lockAt = performance.now() - half * Math.min(1, {dist} / reach);
-            const r = Math.random; Math.random = () => 0; try {{ ptr('pointerup', {tx}, {ty}); }} finally {{ Math.random = r; }} }}""")
+        # let go exactly when the light is at the red dot
+        await page.evaluate(f"() => {{ window.__ft.game.shot.fillAt = performance.now() - 8000; ptr('pointerup', {tx}, {ty}); }}")
         await page.wait_for_timeout(120)
         beam = await page.evaluate("document.getElementById('game-canvas').toDataURL('image/png')")
         (OUT / "shooting-laser.png").write_bytes(base64.b64decode(beam.split(",", 1)[1]))
@@ -77,6 +80,18 @@ async def main():
         print("shots fired:", fired, "monster hp:", hp, "(was", m["hp"], ")")
         if fired != 1: problems.append(f"expected one shot, got {fired}")
         if not hp < m["hp"]: problems.append(f"aimed shot did not damage the monster (hp {hp})")
+        # lifting before the light reaches the dot: a wild shot to the screen's edge that hits nothing
+        wild = await page.evaluate("""async () => { await sleep(600); ptr('pointerdown', 200, 600); await sleep(1000);
+            for (let i = 1; i <= 10; i++) { ptr('pointermove', 200 + i * 8, 600 - i * 8); }
+            for (let i = 0; i < 100 && window.__ft.game.shot.state !== 'filling'; i++) await sleep(50);
+            const before = window.__ft.game.shot.state; ptr('pointerup', 280, 520);
+            const b = window.__ft.game.lasers.list.at(-1); await sleep(900);
+            return { before, to: b && b.to, text: document.getElementById('game-feedback').textContent }; }""")
+        print("wild shot:", wild)
+        t = wild["to"] or {"x": 100, "y": 100}
+        if wild["before"] != "filling" or not (min(abs(t["x"]), abs(t["x"] - 390), abs(t["y"]), abs(t["y"] - 844)) < 1): problems.append(f"early lift did not go to the edge: {wild}")
+        if await page.evaluate("window.__ft.world.monsters[0] ? window.__ft.world.monsters[0].hp : 0") != hp: problems.append("a wild shot damaged the monster")
+        fired = await page.evaluate("window.__ft.game.shotsFired || 0")
         # a 0 ms tap: nothing fired
         await page.evaluate("async () => { await sleep(600); ptr('pointerdown', 200, 600); ptr('pointerup', 200, 600); }")
         if await page.evaluate("window.__ft.game.shotsFired || 0") != fired: problems.append("a quick tap fired a shot")

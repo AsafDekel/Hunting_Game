@@ -10,7 +10,7 @@ import { play, say, unlockAudio } from "./sound.js";
 import { normalizePhone, playerIdForPhone } from "./account.js";
 import { MonsterBank, StepCounter } from "./monsters.js";
 import { ShotInput } from "./game/shot-input.js";
-import { spreadPx, offsetOf, impactPoint, damageFor, quality, reachFor, sweepLength } from "./game/shot.js";
+import { damageFor, quality, linePath, pathPart, fillMs, wildEnd } from "./game/shot.js";
 import { Lasers } from "./render/laser.js";
 import { levelFor, maxHp, maxMana, xpFor, pvpDamage, unlocksAt, xpToReach } from "./game/progression.js";
 import { ManaPool, canCast, cast, isActive } from "./game/spells.js";
@@ -1168,6 +1168,7 @@ function renderLoop() {
   drawEffects(ctx);
 
   // aim: the marker while aiming, else the screen centre; the pistol shows whether the target can be hit
+  game.shot?.tick(now);
   const sv = game.shot ? game.shot.view(now) : null;
   world.showGun($("floor-calib").hidden);
   // the lock colour always reports the screen centre: the hidden aim point is never shown (the player learns the swing)
@@ -1254,53 +1255,73 @@ function startShotInput() {
     onLock: () => {},
     onDud: () => play("cooldown"),
     onOverheat: () => misfire(),   // held too long without sliding
-    onFizzle: () => misfire(),     // slid, but held too long before letting go
     onFire: shotFired
   });
 }
 
-function shotFired({ aim, power }) {
+function shotFired({ aim, power, timing }) {
   unlockAudio();
   if (!game.running || deadBlock()) return;
   const now = performance.now();
   game.lastAttempt = now;
   const g = geometry();
   const size = { w: g.dw, h: g.dh };
-  const spread = spreadPx(power, offsetOf(aim, { x: g.dw / 2, y: g.dh / 2 }, size), size, CONFIG.shot);
-  const hit = impactPoint(aim, spread, Math.random);
   const q = quality(power, CONFIG.shot);
   play("shot");
   if (q === "perfect") setTimeout(() => play("lock"), 40);
   flash();
   world.gun?.fire(now, power);
   shake();
-  const target = targetUnderCrosshair(hit);
-  // the beam goes to where the shot landed (not to the target's centre): you see how close it was
-  shootBullet(shotOrigin(g), hit, target, () => resolveShot(target, { damage: damageFor(power, CONFIG.shot), power }), power);
+  if (timing === "hit") {
+    // the shot lands exactly on the red dot (or the screen centre when no line was drawn)
+    const target = targetUnderCrosshair(aim);
+    shootBullet(shotOrigin(g), aim, target, () => resolveShot(target, { damage: damageFor(power, CONFIG.shot), power }), power);
+  } else {
+    const from = shotOrigin(g);
+    shootBullet(from, wildEnd(from, aim, power, size, CONFIG.shot, Math.random), null, () => {
+      play("miss");
+      showFeedback(timing === "early" ? "מוקדם מדי! הרם בנקודה האדומה" : "מאוחר מדי! הרם בנקודה האדומה", "miss");
+    }, power);
+  }
   game.shotsFired = (game.shotsFired || 0) + 1;
   if (game.shotsFired >= 3) localStorage.setItem("facetag:shotHintDone", "1");
-  debug.set("shot", { power: +power.toFixed(2), offset: +offsetOf(aim, { x: g.dw / 2, y: g.dh / 2 }, size).toFixed(2), spreadPx: Math.round(spread), quality: q });
+  debug.set("shot", { power: +power.toFixed(2), timing, quality: q });
 }
 
 /**
- * The aim line (v21): a faint track to full reach along the slide direction, and the live line that grows and
- * shrinks along it. The shot lands at its tip when the finger lets go. Shared with the lesson's demo.
+ * The line the finger draws (v22). While drawing: a faint track. Once set: ultraviolet light fills it from the
+ * centre to the red dot at its end, where the finger should lift. Shared with the lesson's demo (scale).
  */
-function drawAimLine(ctx, c, dir, len, reach, power) {
-  const end = { x: c.x + dir.x * reach, y: c.y + dir.y * reach }, tip = { x: c.x + dir.x * len, y: c.y + dir.y * len };
-  ctx.lineCap = "round";
-  ctx.strokeStyle = "rgba(255,255,255,0.18)"; ctx.lineWidth = 8;
-  ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(end.x, end.y); ctx.stroke();
-  const col = power >= 0.95 ? "255,200,70" : power >= CONFIG.shot.weakBelow ? "120,230,255" : "170,170,190";
-  ctx.strokeStyle = `rgba(${col},0.95)`; ctx.lineWidth = 4;
-  ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(tip.x, tip.y); ctx.stroke();
-  ctx.fillStyle = "white";
-  ctx.beginPath(); ctx.arc(tip.x, tip.y, 5, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = `rgba(${col},1)`; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.arc(tip.x, tip.y, 9, 0, Math.PI * 2); ctx.stroke();
+function drawAimLine(ctx, { path, fill, onDot, state }, scale = 1) {
+  const stroke = (p, color, width) => {
+    ctx.strokeStyle = color; ctx.lineWidth = width * scale;
+    ctx.beginPath(); ctx.moveTo(p[0].x, p[0].y);
+    for (let i = 1; i < p.length; i++) ctx.lineTo(p[i].x, p[i].y);
+    ctx.stroke();
+  };
+  const end = path[path.length - 1], set = state === "filling";
+  ctx.save();
+  ctx.lineCap = ctx.lineJoin = "round";
+  stroke(path, "rgba(20,0,50,0.35)", 12);
+  stroke(path, set ? "rgba(190,150,255,0.45)" : "rgba(255,255,255,0.45)", 5);
+  if (set && fill > 0) {
+    const lit = pathPart(path, fill);
+    ctx.globalCompositeOperation = "lighter";
+    stroke(lit, "rgba(120,40,255,0.30)", 30);
+    stroke(lit, "rgba(150,70,255,0.55)", 17);
+    stroke(lit, "rgba(200,140,255,0.95)", 9);
+    ctx.globalCompositeOperation = "source-over";
+    stroke(lit, "rgba(255,250,255,1)", 4);
+  }
+  // the red dot: hollow while drawing, full once the line is set, flaring at the moment to lift
+  if (onDot) { ctx.fillStyle = "rgba(255,60,70,0.4)"; ctx.beginPath(); ctx.arc(end.x, end.y, 24 * scale, 0, Math.PI * 2); ctx.fill(); }
+  ctx.beginPath(); ctx.arc(end.x, end.y, 10 * scale, 0, Math.PI * 2);
+  if (set) { ctx.fillStyle = "rgb(255,35,50)"; ctx.fill(); }
+  ctx.strokeStyle = set ? "white" : "rgba(255,60,70,0.9)"; ctx.lineWidth = 2.5 * scale; ctx.stroke();
+  ctx.restore();
 }
 
-/** Charge ring at the centre, then (after the slide) the aim line that grows and shrinks. */
+/** Charge ring at the centre, then the line the finger draws. */
 function drawShotUI(ctx, g, sv, target, good) {
   const c = { x: g.dw / 2, y: g.dh / 2 };
   const color = target ? (good ? "57,255,122" : "255,59,79") : "255,255,255";
@@ -1316,19 +1337,19 @@ function drawShotUI(ctx, g, sv, target, good) {
     ctx.beginPath(); ctx.arc(c.x, c.y, 26, 0, Math.PI * 2); ctx.stroke();
     ctx.strokeStyle = full ? `rgba(255,${200 + Math.sin(performance.now() / 60) * 55},80,1)` : "rgba(120,230,255,0.95)";
     ctx.beginPath(); ctx.arc(c.x, c.y, 26, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * sv.power); ctx.stroke();
-    if (sv.state === "aiming" && sv.dir) drawAimLine(ctx, c, sv.dir, sv.len, reachFor(sv.power, CONFIG.shot), sv.power);
+    if (sv.path) drawAimLine(ctx, sv);
   }
   if (!localStorage.getItem("facetag:shotHintDone")) {
     ctx.font = "bold 15px -apple-system, sans-serif"; ctx.textAlign = "center";
-    ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillText("החזק לטעינה · החלק לכיוון · שחרר בזמן", c.x + 1, g.dh - 129);
-    ctx.fillStyle = "white"; ctx.fillText("החזק לטעינה · החלק לכיוון · שחרר בזמן", c.x, g.dh - 130);
+    ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillText("החזק לטעינה · מתח קו · הרם בנקודה האדומה", c.x + 1, g.dh - 129);
+    ctx.fillStyle = "white"; ctx.fillText("החזק לטעינה · מתח קו · הרם בנקודה האדומה", c.x, g.dh - 130);
   }
   ctx.restore();
 }
 
 /** Where shots start on screen: the pistol muzzle, or the bottom of the screen. */
 // --- learning the shot: an explanation with a moving example (first game, or "איך יורים?" on the home screen)
-const TUTORIAL_KEY = "facetag:shotTutorialSeen";
+const TUTORIAL_KEY = "facetag:shotTutorialSeen22";
 
 function openTutorial() {
   $("tutorial").hidden = false;
@@ -1337,35 +1358,42 @@ function openTutorial() {
   cv.width = 280 * dpr; cv.height = 210 * dpr;
   const g = cv.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const cfg = CONFIG.shot, center = { x: 140, y: 150 }, target = { x: 185, y: 52 };
-  const power = 0.75, scale = 0.42;          // the demo is drawn at 42% of the real screen size
-  const dist = Math.hypot(target.x - center.x, target.y - center.y);
-  const dir = { x: (target.x - center.x) / dist, y: (target.y - center.y) / dist };
-  const t0 = performance.now(), cycle = 4200;
+  const cfg = CONFIG.shot, center = { x: 95, y: 138 }, target = { x: 205, y: 60 }, power = 0.75;
+  const size = { w: 280, h: 210 }, drawMs = 600, holdMs = cfg.chargeMs * power;
+  // the finger's path: a gentle curve from the centre to the target
+  const pts = Array.from({ length: 21 }, (_, i) => {
+    const k = i / 20;
+    return { x: center.x + (target.x - center.x) * k, y: center.y + (target.y - center.y) * k + Math.sin(k * Math.PI) * 22 };
+  });
+  const path = linePath(pts, center, size);
+  const lineSetAt = holdMs + drawMs + cfg.settleMs, liftAt = lineSetAt + fillMs(power, cfg), cycle = liftAt + 1500;
+  const t0 = performance.now();
   const loop = now => {
     if ($("tutorial").hidden) return;
-    const t = (now - t0) % cycle, holdMs = cfg.chargeMs * power;
-    g.clearRect(0, 0, 280, 210);
+    const t = (now - t0) % cycle;
+    g.clearRect(0, 0, size.w, size.h);
     g.fillStyle = "rgba(120,255,140,0.25)"; g.strokeStyle = "rgba(120,255,140,0.9)"; g.lineWidth = 2;
-    g.beginPath(); g.arc(target.x, target.y, 14, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.beginPath(); g.arc(target.x, target.y, 20, 0, Math.PI * 2); g.fill(); g.stroke();
     const p = Math.min(power, t / cfg.chargeMs);
     g.strokeStyle = "rgba(255,255,255,0.25)"; g.lineWidth = 4;
-    g.beginPath(); g.arc(center.x, center.y, 14, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.arc(center.x, center.y, 16, 0, Math.PI * 2); g.stroke();
     g.strokeStyle = "rgba(120,230,255,0.95)";
-    g.beginPath(); g.arc(center.x, center.y, 14, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p); g.stroke();
-    let label = "1. החזק: הטבעת מתמלאת. עצור כשתרצה";
-    const finger = { x: 205, y: 192 };
-    if (t > holdMs) {
-      const ts = t - holdMs, f = Math.min(1, ts / 150);
-      finger.x += dir.x * 30 * f; finger.y += dir.y * 30 * f;
-      const len = sweepLength(ts, power, cfg) * scale;
-      drawAimLine(g, center, dir, len, reachFor(power, cfg) * scale, power);
-      const on = Math.abs(len - dist) < 12;
-      label = ts < 300 ? "2. החלק לכיוון המטרה" : on ? "3. עכשיו! שחרר" : "הקו גדל ומתכווץ… חכה לרגע הנכון";
+    g.beginPath(); g.arc(center.x, center.y, 16, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p); g.stroke();
+    let label = "1. החזק במקום: העוצמה נטענת", at = center;
+    if (t > holdMs && t < liftAt) {
+      const drawn = pathPart(path, (t - holdMs) / drawMs), set = t >= lineSetAt;
+      at = drawn[drawn.length - 1];
+      const fill = set ? (t - lineSetAt) / fillMs(power, cfg) : 0;
+      drawAimLine(g, { path: drawn, fill, state: set ? "filling" : "drawing", onDot: false }, 0.75);
+      label = !set ? "2. מתח קו אל המטרה ועצור" : "3. האור ממלא את הקו… חכה";
+    } else if (t >= liftAt) {
+      drawAimLine(g, { path, fill: 1, state: "filling", onDot: t - liftAt < 400 }, 0.75);
+      label = "4. האור בנקודה האדומה: הרם!";
+      at = null;
     }
-    g.fillStyle = "rgba(255,255,255,0.4)"; g.beginPath(); g.arc(finger.x, finger.y, 9, 0, Math.PI * 2); g.fill();
-    g.fillStyle = "white"; g.font = "bold 14px -apple-system, sans-serif"; g.textAlign = "center"; g.direction = "rtl";
-    g.fillText(label, 140, 205);
+    if (at) { g.fillStyle = "rgba(255,255,255,0.35)"; g.beginPath(); g.arc(at.x, at.y, 14, 0, Math.PI * 2); g.fill(); }
+    g.fillStyle = "white"; g.font = "bold 15px -apple-system, sans-serif"; g.textAlign = "center"; g.direction = "rtl";
+    g.fillText(label, 140, 198);
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);

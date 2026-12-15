@@ -1,12 +1,14 @@
-// Pointer handling for charge-and-swipe: press to charge, slide (without lifting) to aim, lift to fire.
-// States: idle → charging → aiming → idle (fire / dud / cancel), plus a short lockout after an overheat.
+// Pointer handling for charge-and-draw: press to charge, draw a line (without lifting), stop, and lift when the
+// light that fills the line reaches the red dot at its end.
+// States: idle → charging → drawing → filling → idle (fire / dud / cancel), plus a short lockout after an overheat.
 // It only reports intents; the game decides what a shot hits.
-import { powerAt, sweepLength, slideDir, aimAlong } from "./shot.js";
+import { powerAt, moveStart, hasSettled, linePath, fillMs, timingOf } from "./shot.js";
 
 export class ShotInput {
   /**
    * el: element receiving pointer events. opts: { cfg (CONFIG.shot), canStart(e) → bool, isTagTap(x, y) → bool,
-   * onTagTap(x, y), onFire({aim, power}), onDud(), onOverheat(), onLock(), size() → {w, h}, now() }
+   * onTagTap(x, y), onFire({aim, power, timing: "hit"|"early"|"late"}), onDud(), onOverheat(), onLock(power), onLineSet(power),
+   * size() → {w, h}, now() }
    */
   constructor(el, opts) {
     this.el = el;
@@ -37,16 +39,50 @@ export class ShotInput {
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
 
-  /** Live values for drawing: {state, power, aim, center, dir, len, reach}. */
+  /** When the finger really did it: a busy frame delivers events late, and the red dot's window is short. */
+  _time(e) {
+    const now = this.o.now(), late = now - e.timeStamp;
+    return late >= 0 && late < this.o.cfg.maxEventLagMs ? e.timeStamp : now;
+  }
+
+  /** Moves the state along with time. Call once per frame: a resting finger sends no events. */
+  tick(now = this.o.now()) {
+    const cfg = this.o.cfg;
+    if (this.state === "charging") {
+      const i = moveStart(this.samples, now, cfg);
+      if (i < 0) return;
+      // the charge ended when the move began, not when it was recognised; a swipe without a hold is the weakest shot
+      this.power = Math.max(cfg.minPower, powerAt(this.samples[i].t - this.downAt, cfg));
+      this.points = this.samples.slice(Math.max(0, i - 1));
+      this.drawAt = now;
+      this.state = "drawing";
+      clearTimeout(this._timer);
+      this.o.onLock?.(this.power);
+    } else if (this.state === "drawing") {
+      if (!hasSettled(this.samples, now, cfg) && now - this.drawAt < cfg.drawMaxMs) return;
+      this.path = this._path();
+      this.fillAt = now;
+      this.state = "filling";
+      this.o.onLineSet?.(this.power);
+    } else if (this.state === "filling" && timingOf(now - this.fillAt, this.power, cfg) === "late") {
+      this._fire("late"); // the finger did not lift at the red dot
+    }
+  }
+
+  _path() {
+    const size = this.o.size();
+    return linePath(this.points, { x: size.w / 2, y: size.h / 2 }, size);
+  }
+
+  /** Live values for drawing: {state, power, center, aim, path, fill (0..1), onDot}. */
   view(now = this.o.now()) {
     const size = this.o.size();
     const center = { x: size.w / 2, y: size.h / 2 };
     if (this.state === "charging") return { state: "charging", power: powerAt(now - this.downAt, this.o.cfg), aim: center, center };
-    if (this.state === "aiming") {
-      // direction: from where the finger pressed to where it is now (it can still steer); length: back and forth
-      this.dir = slideDir(this.downPt, this.nowPt) || this.dir;
-      const len = sweepLength(now - this.lockAt, this.power, this.o.cfg);
-      return { state: "aiming", power: this.power, aim: aimAlong(center, this.dir, len, size), center, dir: this.dir, len };
+    if (this.state === "drawing" || this.state === "filling") {
+      const filling = this.state === "filling", path = filling ? this.path : this._path(), t = filling ? now - this.fillAt : 0;
+      return { state: this.state, power: this.power, center, path, aim: path[path.length - 1],
+        fill: Math.max(0, Math.min(1, t / fillMs(this.power, this.o.cfg))), onDot: filling && timingOf(t, this.power, this.o.cfg) === "hit" };
     }
     return { state: this.state, power: 0, aim: center, center };
   }
@@ -57,6 +93,7 @@ export class ShotInput {
     this.pointerId = e.pointerId;
     this.downPt = this.nowPt = this._pt(e);
     this.downAt = now;
+    this.samples = [{ ...this.downPt, t: now }];
     this.onTag = this.o.isTagTap(this.downPt.x, this.downPt.y);
     this.state = "charging";
     try { this.el.setPointerCapture(e.pointerId); } catch {}
@@ -66,16 +103,19 @@ export class ShotInput {
 
   _onMove(e) {
     if (e.pointerId !== this.pointerId || this.state === "idle") return;
+    const now = this._time(e);
+    this.tick(now); // first what happened before this move (the finger may have rested until now)
+    if (this.state === "idle") return;
     this.nowPt = this._pt(e);
-    if (this.state === "charging" && Math.hypot(this.nowPt.x - this.downPt.x, this.nowPt.y - this.downPt.y) >= this.o.cfg.lockPx) {
-      this.power = powerAt(this.o.now() - this.downAt, this.o.cfg);
-      this.dir = slideDir(this.downPt, this.nowPt);
-      this.lockAt = this.o.now();
-      this.state = "aiming";
-      this.o.onLock?.(this.power);
-      clearTimeout(this._timer);
-      this._timer = setTimeout(() => this._fizzle(), this.o.cfg.aimMs); // held too long after the slide: the shot breaks up
-    }
+    const s = { ...this.nowPt, t: now };
+    this.samples.push(s);
+    // keep only the history the rules look at
+    const keep = Math.max(this.o.cfg.lockWindowMs, this.o.cfg.settleMs);
+    while (this.samples.length > 2 && this.samples[1].t <= now - keep) this.samples.shift();
+    if (this.state === "drawing") {
+      const l = this.points[this.points.length - 1];
+      if (Math.hypot(s.x - l.x, s.y - l.y) >= this.o.cfg.pointStepPx) this.points.push(s);
+    } else if (this.state === "charging") this.tick(now);
   }
 
   _onUp(e, cancelled) {
@@ -85,26 +125,30 @@ export class ShotInput {
       this.o.onTagTap(this.downPt.x, this.downPt.y);
       return;
     }
-    this._release(cancelled);
+    this._release(cancelled, this._time(e));
   }
 
-  _release(cancelled) {
-    const now = this.o.now();
-    const v = this.view(now);
-    const size = this.o.size();
+  _release(cancelled, now) {
+    this.tick(now);
     const st = this.state;
-    this._reset();
-    if (cancelled || st === "idle") return;
-    if (st === "aiming" && this.nowPt.y > size.h * (1 - this.o.cfg.cancelZone)) return; // finger slid to the bottom edge = cancel
-    if (v.power < this.o.cfg.minPower) { this.o.onDud?.(); return; }
-    this.o.onFire({ aim: v.aim, power: v.power });
+    if (st === "idle") return;
+    if (cancelled) { this._reset(); return; }
+    if (st === "charging") {
+      const v = this.view(now);
+      this._reset();
+      if (v.power < this.o.cfg.minPower) this.o.onDud?.();
+      else this.o.onFire({ aim: v.aim, power: v.power, timing: "hit" }); // no line: straight to the centre
+      return;
+    }
+    const timing = st === "filling" ? timingOf(now - this.fillAt, this.power, this.o.cfg) : "early";
+    if (timing !== "hit" && this.nowPt.y > this.o.size().h * (1 - this.o.cfg.cancelZone)) { this._reset(); return; } // slid to the bottom edge = cancel
+    this._fire(timing);
   }
 
-  _fizzle() {
-    if (this.state !== "aiming") return;
+  _fire(timing) {
+    const path = this.state === "filling" ? this.path : this._path(), power = this.power;
     this._reset();
-    this.lockoutUntil = this.o.now() + this.o.cfg.overheatLockMs;
-    this.o.onFizzle?.();
+    this.o.onFire({ aim: path[path.length - 1], power, timing });
   }
 
   _overheat() {

@@ -147,3 +147,11 @@ and distance are known; swipe direction is compared with it using the compass he
 "It just moves in circles." The hidden swinging point (glide, kick, training shots) was replaced by a visible aim
 line: `sweepLength`, `sweepHalfMs`, `slideDir`, `aimAlong` in `shot.js`; `ShotInput.view()` returns `dir` and `len`;
 `drawAimLine` in `app.js` draws it (and the lesson's demo). Tuned with the rewritten `tools/sim/aim.mjs`.
+
+## Changed in version 22 (owner's feedback, 15 Dec)
+
+The charge ended at any 14 px of drift, and a line of fixed length did not show when to let go. Now the finger draws
+the line. `ShotInput` states: idle → charging → drawing → filling; `tick()` runs every frame because a resting finger
+sends no events, and touches are judged by `event.timeStamp`. `shot.js`: `moveStart`, `hasSettled`, `linePath`,
+`pathPart`, `fillMs`, `timingOf`, `wildEnd`. Removed: sweep line, spread circle, `onFizzle` (four beams now only
+when holding too long without drawing).
