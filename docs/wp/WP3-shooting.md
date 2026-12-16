@@ -173,3 +173,10 @@ when holding too long without drawing).
 
 The line is drawn where the finger drew it: `linePath(points, size)` no longer moves it to start at the screen
 centre. It starts at the first sample of the deliberate move (`moveStart`), and the red dot is where the finger stops.
+
+## Changed in version 26 (owner, 16 Dec): the stop mark
+
+Under the finger the red dot was hidden. Two options, switched in the game with 🎯 (`facetag:aimMarker`):
+`cross` (default) — a fluorescent orange bar across the line at the finger, 80 px long; `start` — the red dot at the
+line's start, the light runs from the finger back to it. The aim is the finger's stop point either way; the miss rule is
+unchanged. `drawAimLine(ctx, view, scale, mode)`.

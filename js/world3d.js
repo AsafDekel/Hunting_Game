@@ -512,10 +512,18 @@ export class World3D {
     }
     const view = this.view(), now = performance.now();
     if (!view) return false;
+    const avoid = this.monsters.map(m => m.spot).filter(Boolean);
     let best = null;
-    for (const kind of kinds) {
-      const spot = this.sceneModel.requestSpot(this.thingSpec(kind), view, now, { allowOpen: true, avoid: this.monsters.map(m => m.spot).filter(Boolean) });
-      if (spot && (!best || spot.score > best.spot.score)) best = { kind, spot };
+    // v26: most monsters start somewhere out of view, to be searched for; when nothing in view fits, too
+    if (loot || Math.random() >= this.cfg.monsterAwayChance) {
+      for (const kind of kinds) {
+        const spot = this.sceneModel.requestSpot(this.thingSpec(kind), view, now, { allowOpen: true, avoid });
+        if (spot && (!best || spot.score > best.spot.score)) best = { kind, spot };
+      }
+    }
+    if (!best && !loot) {
+      const spot = this.sceneModel.awaySpot(this.thingSpec(kinds[0]), view, avoid);
+      if (spot) best = { kind: kinds[0], spot };
     }
     if (!best) return false;
     this._spawnMonster(0, best.kind, best.spot, loot);
@@ -663,8 +671,8 @@ export class World3D {
     if (now > this.nextGrowlAt && this.monsters.length) {
       this.nextGrowlAt = now + rand(6000, 12000);
       const m = pick(this.monsters);
-      const s = this._toScreen(m.group.position);
-      this.onEvent?.("growl", { pan: Math.max(-1, Math.min(1, (s.x - this._w / 2) / (this._w / 2))) });
+      // left/right from where the phone looks, also when it is behind you: a cue for searching
+      this.onEvent?.("growl", { pan: Math.sin(this.bearingOf(m)) });
     }
     if (this.gridOn && this._grid) {
       // Put the circle where the centre of the screen meets the virtual floor (or 2.5 m ahead).
@@ -682,15 +690,33 @@ export class World3D {
     this.gun.render();
   }
 
+  /** Angle (radians) from where the phone looks to the monster, around you: 0 ahead, + right, − left, ±π behind. */
+  bearingOf(m) {
+    const f = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    const d = m.group.position.clone().sub(this.camera.position);
+    let a = Math.atan2(d.x, -d.z) - Math.atan2(f.x, -f.z);
+    while (a > Math.PI) a -= 2 * Math.PI;
+    while (a < -Math.PI) a += 2 * Math.PI;
+    return a;
+  }
+
+  /** Is the monster's middle on the screen? */
+  isOnScreen(m) {
+    const p = m.group.position.clone().setY(m.height * 0.5).project(this.camera);
+    return p.z < 1 && Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1;
+  }
+
   _animateMonster(m, now, t) {
     const appear = Math.min(1, (now - m.born) / 450);
     // Monsters stand still on their spot and occasionally teleport (no sliding over the floor).
-    if (!m.dying && now > m.nextTeleport && !m.charging) {
+    // A monster out of view waits there to be found (v26); once seen it hops, sometimes out of view again.
+    if (!m.dying && now > m.nextTeleport && !m.charging && !(m.spot?.pose === "away" && !this.isOnScreen(m))) {
       m.teleportAt = now;
       m.nextTeleport = now + rand(7000, 14000);
       const view = this.view();
+      const avoid = this.monsters.map(x => x.spot).filter(Boolean);
       const spot = m.spot && view && this.sceneModel
-        ? this.sceneModel.requestSpot(m.spec, view, now, { avoid: this.monsters.map(x => x.spot).filter(Boolean) }) : null;
+        ? (Math.random() < this.cfg.monsterAwayChance * 0.5 && this.sceneModel.awaySpot(m.spec, view, avoid)) || this.sceneModel.requestSpot(m.spec, view, now, { avoid }) : null;
       if (spot) {
         this._puff(m.group.position.clone().setY(m.height * 0.5), m.puffColor);
         m.spot = spot;
@@ -843,7 +869,10 @@ export class World3D {
       m.failCount = (m.failCount || 0) + 1;
       if (m.failCount < 2) continue;
       m.failCount = 0;
-      const spot = this.sceneModel.requestSpot(m.spec, view, now, { avoid: this.monsters.map(x => x.spot).filter(Boolean) });
+      // a bad place (for one placed out of view: the real room there did not fit): move next to furniture in view,
+      // or out of view again
+      const avoid = this.monsters.map(x => x.spot).filter(Boolean);
+      const spot = this.sceneModel.requestSpot(m.spec, view, now, { avoid }) || this.sceneModel.awaySpot(m.spec, view, avoid);
       if (spot) { this._puff(m.group.position.clone().setY(m.height * 0.5), m.puffColor); m.spot = spot; }
       else this._remove(m);
     }

@@ -280,6 +280,26 @@ export class SceneModel {
   }
 
   /** Free floor with nothing in front (needs a depth scan): only for virtual cover or props. */
+  /**
+   * A place out of the camera's view (v26, owner 16 Dec: "beyond the picture there is always room somewhere; part of
+   * the fun is to look for it"): on the floor 70–180° to the left or right of where the phone looks, 1.8–3.5 m away.
+   * Checked against the real room only once it comes into view (World3D.revalidate).
+   */
+  awaySpot(thing, view, avoid = []) {
+    const c = this.cfg.spot;
+    const fwd = view.dirOf(view.w / 2, view.h / 2);
+    const yaw0 = Math.atan2(fwd.x, -fwd.z);
+    for (let i = 0; i < 12; i++) {
+      const turn = (Math.random() < 0.5 ? -1 : 1) * THREE.MathUtils.degToRad(c.awayMinDeg + Math.random() * (180 - c.awayMinDeg));
+      const yaw = yaw0 + turn;
+      const h = new THREE.Vector3(Math.sin(yaw), 0, -Math.cos(yaw));
+      const dist = c.awayMinDist + Math.random() * (c.awayMaxDist - c.awayMinDist);
+      if (avoid.some(o => o.h && o.h.angleTo(h) < c.openSpacingRad)) continue;
+      return { pose: "away", h, dist, id: `s${nextId++}`, anchorId: null, score: 0.5, at: performance.now(), depthKnown: false };
+    }
+    return null;
+  }
+
   _openSpot(thing, view, now, mattes, note, avoid) {
     if (!this.scans.length) { note("no depth for open floor"); return null; }
     const c = this.cfg.spot;

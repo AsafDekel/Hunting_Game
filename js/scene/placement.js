@@ -130,7 +130,7 @@ export function judge(pose, cov, cfg) {
   // "under" (table top and legs hide parts), "open" and "beside" (nothing hides them) have no edge pattern to check
   if (structure < cfg.structureMin) return { ok: false, reason: "cover is not a clean edge", score: 0 };
   // whole-standing poses: the less of it is covered and the more is on screen, the better
-  if (pose === "beside" || pose === "open") return { ok: true, reason: "", score: Math.min(1, cov.onScreen) * (1 - 0.3 * (hMax ? cov.hidden / hMax : 0)) };
+  if (pose === "beside" || pose === "open" || pose === "away") return { ok: true, reason: "", score: Math.min(1, cov.onScreen) * (1 - 0.3 * (hMax ? cov.hidden / hMax : 0)) };
   const mid = (hMin + hMax) / 2, half = (hMax - hMin) / 2;
   const centred = 1 - Math.abs(cov.hidden - mid) / half;   // 1 in the middle of the allowed range
   const score = Math.max(0, Math.min(1, 0.5 + 0.5 * centred)) * structure * Math.min(1, cov.onScreen);

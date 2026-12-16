@@ -1180,6 +1180,7 @@ function renderLoop() {
     world.gun.setAim(0, 0);
   }
   drawShotUI(ctx, g, sv, target, good);
+  drawMonsterHint(ctx, g);
   const torchAt = null;
   atmosphere.update(now, { w: g.dw, h: g.dh, brightness: world.brightness, aim: torchAt });
   if (atmosphere.on) world.aimTorch(atmosphere.tx, atmosphere.ty, CONFIG.dark.torchRadius);
@@ -1282,8 +1283,8 @@ function shotFired({ aim, power, fill, timing }) {
   } else {
     const from = shotOrigin(g);
     const why = timing === "noline" ? "צייר קו מהמרכז אל המטרה ושחרר"
-      : timing === "late" ? "האור הגיע לנקודה האדומה, שחרר רגע לפני"
-      : !target ? "הנקודה האדומה לא הייתה על מטרה"
+      : timing === "late" ? "האור הגיע לסימן, הרם רגע לפני"
+      : !target ? "האצבע לא עצרה על מטרה"
       : chance >= 1 ? "מוקדם מדי! חכה שהאור יתקרב לנקודה"
       : `פספוס (סיכוי פספוס ${Math.round(chance * 100)}%)`;
     shootBullet(from, wildEnd(from, aim, power, size, CONFIG.shot, Math.random), null, () => { play("miss"); showFeedback(why, "miss"); }, power);
@@ -1297,24 +1298,36 @@ function shotFired({ aim, power, fill, timing }) {
  * The line the finger draws (v22). While drawing: a faint track. Once set: ultraviolet light fills it from the
  * centre to the red dot at its end, where the finger should lift. Shared with the lesson's demo (scale).
  */
-function drawAimLine(ctx, { path, fill, state }, scale = 1) {
+// Where the "stop" mark of the aim line is drawn (v26, owner 16 Dec: under the finger it is hidden). Two options to
+// compare, switched in the game with the 🎯 button: "cross" = a fluorescent orange bar across the line where the
+// finger stopped, longer than a finger is wide; "start" = the red dot at the line's start, and the light runs from the
+// finger back to it. The aim is the finger's stop point either way.
+const MARKER_KEY = "facetag:aimMarker";
+const MARKERS = { cross: "קו רוחבי כתום איפה שהאצבע עצרה", start: "נקודה אדומה בהתחלה, האור רץ אליה" };
+const aimMarker = () => (MARKERS[localStorage.getItem(MARKER_KEY)] ? localStorage.getItem(MARKER_KEY) : "cross");
+
+function drawAimLine(ctx, { path, fill, state }, scale = 1, mode = aimMarker()) {
   const stroke = (p, color, width) => {
     ctx.strokeStyle = color; ctx.lineWidth = width * scale;
     ctx.beginPath(); ctx.moveTo(p[0].x, p[0].y);
     for (let i = 1; i < p.length; i++) ctx.lineTo(p[i].x, p[i].y);
     ctx.stroke();
   };
-  const end = path[path.length - 1], set = state === "filling";
+  const set = state === "filling";
+  // the light runs toward the mark: from the start to the finger ("cross"), or from the finger back to the start ("start")
+  const run = mode === "start" ? [...path].reverse() : path;
+  const mark = run[run.length - 1];
+  const flare = set && fill >= 0.9 ? 0.4 + 0.6 * Math.sin(performance.now() / 40) ** 2 : 0;
   ctx.save();
   ctx.lineCap = ctx.lineJoin = "round";
   stroke(path, "rgba(20,0,50,0.35)", 12);
   stroke(path, set ? "rgba(190,150,255,0.45)" : "rgba(255,255,255,0.45)", 5);
-  // the light: purple while a shot would surely miss, turning green as it nears the red dot (v23: the miss chance
+  // the light: purple while a shot would surely miss, turning green as it nears the mark (v23: the miss chance
   // is 2.5 × the part still dark, so the last 40% matter)
   const sure = set ? 1 - missChance(fill, CONFIG.shot) : 0; // 0 … 1 chance the aim holds
   const tint = (a, k) => `rgba(${Math.round(150 - 90 * sure)},${Math.round(70 + 185 * sure)},${Math.round(255 - 140 * sure)},${a * k})`;
   if (set && fill > 0) {
-    const lit = pathPart(path, fill);
+    const lit = pathPart(run, fill);
     ctx.globalCompositeOperation = "lighter";
     stroke(lit, tint(0.3, 1), 30);
     stroke(lit, tint(0.55, 1), 17);
@@ -1322,12 +1335,52 @@ function drawAimLine(ctx, { path, fill, state }, scale = 1) {
     ctx.globalCompositeOperation = "source-over";
     stroke(lit, "rgba(255,250,255,1)", 4);
   }
-  // the red dot: hollow while drawing, full once the line is set, flaring at the moment to lift
-  if (set && fill >= 0.9) { ctx.fillStyle = `rgba(255,60,70,${0.25 + 0.3 * Math.sin(performance.now() / 40) ** 2})`; ctx.beginPath(); ctx.arc(end.x, end.y, 24 * scale, 0, Math.PI * 2); ctx.fill(); }
-  ctx.beginPath(); ctx.arc(end.x, end.y, 10 * scale, 0, Math.PI * 2);
-  if (set) { ctx.fillStyle = "rgb(255,35,50)"; ctx.fill(); }
-  ctx.strokeStyle = set ? "white" : "rgba(255,60,70,0.9)"; ctx.lineWidth = 2.5 * scale; ctx.stroke();
+  if (mode === "cross") {
+    // a bar across the line at the finger, wider than the finger so both ends show
+    const a = run[Math.max(0, run.length - 4)], d = Math.hypot(mark.x - a.x, mark.y - a.y) || 1;
+    const nx = -(mark.y - a.y) / d, ny = (mark.x - a.x) / d, half = 40 * scale;
+    const bar = (w, color) => { ctx.strokeStyle = color; ctx.lineWidth = w * scale; ctx.beginPath(); ctx.moveTo(mark.x - nx * half, mark.y - ny * half); ctx.lineTo(mark.x + nx * half, mark.y + ny * half); ctx.stroke(); };
+    ctx.globalCompositeOperation = "lighter";
+    bar(16 + 10 * flare, `rgba(255,120,0,${0.35 + 0.4 * flare})`);
+    ctx.globalCompositeOperation = "source-over";
+    bar(6, set ? "rgb(255,150,20)" : "rgba(255,150,20,0.7)");
+    bar(2, "rgba(255,240,200,0.95)");
+  } else {
+    if (flare) { ctx.fillStyle = `rgba(255,60,70,${0.25 + 0.3 * flare})`; ctx.beginPath(); ctx.arc(mark.x, mark.y, 24 * scale, 0, Math.PI * 2); ctx.fill(); }
+    ctx.beginPath(); ctx.arc(mark.x, mark.y, 10 * scale, 0, Math.PI * 2);
+    if (set) { ctx.fillStyle = "rgb(255,35,50)"; ctx.fill(); }
+    ctx.strokeStyle = set ? "white" : "rgba(255,60,70,0.9)"; ctx.lineWidth = 2.5 * scale; ctx.stroke();
+  }
   ctx.restore();
+}
+
+$("btn-marker").onclick = () => {
+  const next = aimMarker() === "cross" ? "start" : "cross";
+  localStorage.setItem(MARKER_KEY, next);
+  showFeedback(`סימן העצירה: ${MARKERS[next]}`, "info");
+};
+
+/**
+ * A monster not found for a while (CONFIG.monsterHintAfterMs) gets a small pulsing arrow at the screen's edge,
+ * pointing the way to turn (v26: monsters can be out of view; searching is part of the game, so only late).
+ */
+function drawMonsterHint(ctx, g) {
+  const now = performance.now();
+  for (const m of world.monsters) {
+    if (m.dying) continue;
+    if (world.isOnScreen(m)) { m.seenAt = now; continue; }
+    if (now - Math.max(m.born || 0, m.seenAt || 0) < CONFIG.monsterHintAfterMs) continue;
+    const a = world.bearingOf(m);
+    const side = a > 0 ? 1 : -1, behind = Math.abs(a) > Math.PI / 2;
+    const x = side > 0 ? g.dw - 26 : 26, y = g.dh * (behind ? 0.62 : 0.45);
+    const pulse = 0.55 + 0.45 * Math.sin(now / 220) ** 2;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(side, 1);
+    ctx.fillStyle = `rgba(255,90,90,${pulse})`;
+    ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(-8, -14); ctx.lineTo(-3, 0); ctx.lineTo(-8, 14); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
 }
 
 /** Charge ring at the centre, then the line the finger draws. */
@@ -1350,15 +1403,15 @@ function drawShotUI(ctx, g, sv, target, good) {
   }
   if (!localStorage.getItem("facetag:shotHintDone")) {
     ctx.font = "bold 15px -apple-system, sans-serif"; ctx.textAlign = "center";
-    ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillText("החזק לטעינה · מתח קו למטרה · הרם רגע לפני הנקודה", c.x + 1, g.dh - 129);
-    ctx.fillStyle = "white"; ctx.fillText("החזק לטעינה · מתח קו למטרה · הרם רגע לפני הנקודה", c.x, g.dh - 130);
+    ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillText("החזק לטעינה · מתח קו למטרה · הרם רגע לפני הסימן", c.x + 1, g.dh - 129);
+    ctx.fillStyle = "white"; ctx.fillText("החזק לטעינה · מתח קו למטרה · הרם רגע לפני הסימן", c.x, g.dh - 130);
   }
   ctx.restore();
 }
 
 /** Where shots start on screen: the pistol muzzle, or the bottom of the screen. */
 // --- learning the shot: an explanation with a moving example (first game, or "איך יורים?" on the home screen)
-const TUTORIAL_KEY = "facetag:shotTutorialSeen23";
+const TUTORIAL_KEY = "facetag:shotTutorialSeen26";
 
 function openTutorial() {
   $("tutorial").hidden = false;
@@ -1377,6 +1430,7 @@ function openTutorial() {
   });
   const path = linePath(pts, size);
   const lineSetAt = holdMs + drawMs + cfg.settleMs, liftAt = lineSetAt + fillMs(power, cfg) * 0.94, cycle = liftAt + 1500;
+  $("tutorial-marker").textContent = aimMarker() === "cross" ? "הקו הכתום" : "הנקודה האדומה";
   const t0 = performance.now();
   const loop = now => {
     if ($("tutorial").hidden) return;
@@ -1398,7 +1452,7 @@ function openTutorial() {
       label = !set ? "2. מתח קו עד שהנקודה על המטרה" : fill < 0.6 ? "3. האור ממלא את הקו… חכה" : "3. כמעט… (ירוק = סיכוי טוב)";
     } else if (t >= liftAt) {
       drawAimLine(g, { path, fill: 0.94, state: "filling" }, 0.75);
-      label = "4. הרם רגע לפני הנקודה האדומה!";
+      label = "4. הרם רגע לפני שהאור מגיע לסימן!";
       at = null;
     }
     if (at) { g.fillStyle = "rgba(255,255,255,0.35)"; g.beginPath(); g.arc(at.x, at.y, 14, 0, Math.PI * 2); g.fill(); }

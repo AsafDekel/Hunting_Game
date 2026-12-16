@@ -2,6 +2,7 @@ import "./_setup.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CONFIG } from "../../../js/config.js";
+import * as THREE from "../../../vendor/three.bundle.js";
 import { SceneModel, furnitureDistance, FURNITURE } from "../../../js/scene/scene-model.js";
 import { topContour, flatRuns } from "../../../js/scene/placement.js";
 import { makeView, box, silhouette, THINGS } from "./_room.mjs";
@@ -107,4 +108,18 @@ test("a person in front does not count as cover", () => {
   const person = silhouette(view, [box({ dist: 2.2, w: 0.5, h: 1.7, d: 0.3 })], "person");
   sm.ingest({ persons: [person] }, view, 1000);
   for (const t of Object.values(THINGS)) assert.equal(sm.requestSpot(t, view, 1100), null);
+});
+
+test("out-of-view places: 70–180° around, 1.8–3.5 m away, not on screen", () => {
+  const view = makeView();
+  const sm = new SceneModel(CONFIG);
+  const fwd = view.dirOf(view.w / 2, view.h / 2);
+  for (let i = 0; i < 40; i++) {
+    const s = sm.awaySpot(THINGS.imp, view);
+    assert.equal(s.pose, "away");
+    const deg = s.h.angleTo(new THREE.Vector3(fwd.x, 0, fwd.z).normalize()) * 180 / Math.PI;
+    assert.ok(deg >= CONFIG.spot.awayMinDeg - 0.5, `angle ${deg}`);
+    assert.ok(s.dist >= CONFIG.spot.awayMinDist && s.dist <= CONFIG.spot.awayMaxDist);
+    assert.ok(!view.onScreen(view.project(sm.position(s, THINGS.imp).setY(0.3))), "not on screen");
+  }
 });

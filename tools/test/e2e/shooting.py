@@ -69,6 +69,12 @@ async def main():
         # the 2D overlay canvas alone (a page screenshot can catch an older frame on this slow machine)
         url = await page.evaluate("document.getElementById('game-canvas').toDataURL('image/png')")
         (OUT / "shooting-aim.png").write_bytes(base64.b64decode(url.split(",", 1)[1]))
+        # the other stop mark (v26): the red dot at the start, the light running back to it
+        await page.evaluate("() => { localStorage.setItem('facetag:aimMarker', 'start'); window.__ft.game.shot.fillAt = performance.now() - 5000; }")
+        await page.wait_for_timeout(700)
+        url2 = await page.evaluate("document.getElementById('game-canvas').toDataURL('image/png')")
+        (OUT / "shooting-aim-start.png").write_bytes(base64.b64decode(url2.split(",", 1)[1]))
+        await page.evaluate("() => { localStorage.removeItem('facetag:aimMarker'); window.__ft.game.shot.fillAt = performance.now() - 5000; }")
         # let go just before the light reaches the red dot (99.9% lit: miss chance 0.25%; the dice are fixed too)
         await page.evaluate(f"""() => {{ window.__ft.game.shot.fillAt = performance.now() - 7992;
             const r = Math.random; Math.random = () => 0.5; try {{ ptr('pointerup', {tx}, {ty}); }} finally {{ Math.random = r; }} }}""")

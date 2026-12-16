@@ -17,7 +17,7 @@ export const firebaseConfig = {
 //    different photos scored 0.51–0.89, different people at most 0.16.
 // =====================================================================
 // Shown on the home screen. Bump on every release players can notice (see CLAUDE.md).
-export const VERSION = 25;
+export const VERSION = 26;
 
 export const CONFIG = {
   // --- recognition ---
@@ -183,11 +183,12 @@ export const CONFIG = {
     roomBehind: 0.2,          // meters of free space needed behind a monster (when depth is known)
     depthInFrontMargin: 0.25, depthInFrontMax: 0.15, // visible part: at most 15% may have a real surface in front
     minOnScreen: 0.6,         // a place is judged only while at least 60% of the thing would be on screen
-    hidden: { over: [0.3, 0.75], side: [0.3, 0.7], under: [0.15, 0.6], open: [0, 0.08], beside: [0, 0.05] }, // allowed hidden share per pose
+    hidden: { over: [0.3, 0.75], side: [0.3, 0.7], under: [0.15, 0.6], open: [0, 0.08], beside: [0, 0.05], away: [0, 0.12] }, // allowed hidden share per pose
     blockedMax: 0.08,         // at most this share of a thing may be covered by something other than its own cover
+    awayMinDeg: 70, awayMinDist: 1.8, awayMaxDist: 3.5, // a monster out of view: this far around and away (v26)
     besideGap: 0.12,        // meters between a furniture edge and a monster standing next to it (v20: monsters stand whole)
     structureMin: 0.8,        // the hidden part must be a clean block at the bottom (over) or one side (side)
-    allowWithoutDepth: { over: true, side: true, under: false, open: false, beside: true },
+    allowWithoutDepth: { over: true, side: true, under: false, open: false, beside: true, away: true },
     noDepthFactor: 0.85       // confidence penalty when no depth scan confirms the place
   },
   scan: {
@@ -217,6 +218,8 @@ export const CONFIG = {
   lootMaxAgeMs: 6 * 3600000,
   lootRefreshMs: 20000,
   monsterHpPerUnit: 1.5,    // monster health = its size class (1 or 2) × this: a full-power hit (2.5) kills a small one
+  monsterAwayChance: 0.6,   // share of monsters that start out of the camera's view, to be searched for (v26)
+  monsterHintAfterMs: 25000, // a monster not found for this long gets a small arrow at the screen edge
   monsterMax: 1,            // one monster at a time
   monsterGrantMs: 60000,    // the next one comes 1 minute after the last one died (v20; was 5 minutes)
   stepBonusMs: 1500,        // each step while walking brings the next one 1.5 s sooner

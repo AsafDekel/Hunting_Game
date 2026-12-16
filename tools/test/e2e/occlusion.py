@@ -8,6 +8,8 @@ from smoke import ROOT, OUT, PORT, serve, fake_camera, chrome  # noqa: E402
 SETUP = """async () => {
   const R = await import('/tools/test/unit/_room.mjs');
   const ft = window.__ft, w = ft.world;
+  ft.config.monsterAwayChance = 0;   // these tests need the monster in view (out-of-view ones are checked separately)
+  for (const m of [...w.monsters]) w._remove(m);  // one may already be waiting out of view
   const view = w.view();
   const sofa = R.box({ x: -0.25, dist: 3.0, w: 0.6, h: 0.9, d: 0.5 });   // a chair, a little left of the centre
   const s = R.silhouette(view, [sofa], 'chair', 0.85);
@@ -82,6 +84,17 @@ async def main():
             if r["inSofa"] > 0.05 * total: problems.append(f"monster overlaps the chair: {r['inSofa']}/{total}")
             if r["above"] < 20 or r["aboveDrawn"] / r["above"] < 0.35: problems.append(f"monster not drawn whole: {r['aboveDrawn']}/{r['above']}")
             if r["occludeCanvas"]: problems.append("old repaint canvas still exists")
+        # v26: a monster can start out of view, somewhere around the player
+        away = await page.evaluate("""async () => { const ft = window.__ft, w = ft.world;
+            for (const m of [...w.monsters]) w._remove(m);
+            ft.config.monsterAwayChance = 1;
+            const ok = w.spawnMonster(false, null); const m = w.monsters[w.monsters.length - 1];
+            await new Promise(r => setTimeout(r, 1500));   // its position is set on the next frames
+            return { ok, pose: m && m.spot && m.spot.pose, onScreen: m && w.isOnScreen(m), bearingDeg: m && Math.abs(w.bearingOf(m)) * 180 / Math.PI,
+                     dist: m && m.spot && m.spot.dist }; }""")
+        print("out of view:", away)
+        if not away["ok"] or away["pose"] != "away" or away["onScreen"] or away["bearingDeg"] < 60 or not 1.7 <= away["dist"] <= 3.6:
+            problems.append(f"out-of-view monster wrong: {away}")
         await b.close()
     httpd.shutdown()
     print("PASS" if not problems else "FAIL " + "; ".join(problems))

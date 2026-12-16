@@ -266,3 +266,12 @@ confirmed by a depth scan is also allowed (`allowOpen`). The over/side/under cod
 Monster timer 1 minute (`monsterGrantMs`), and a 👾 button grants a monster now (`MonsterBank.grantNow`).
 Person hit zone narrowed (`hitZone` in `app.js`), `personMinScore` 0.45, `npcMinFrames` 3; the lock beep sounds only
 on a shootable target.
+
+## Changed in version 26 (owner, 16 Dec): monsters out of view
+
+`SceneModel.awaySpot` places a monster 70–180° around from where the phone looks, 1.8–3.5 m away, pose `away`
+(`spot.awayMinDeg/MinDist/MaxDist`). `World3D.spawnMonster` uses it for `monsterAwayChance` (0.6) of spawns, and
+whenever nothing in view fits (so a monster always exists). It is checked against the real room only when it comes
+into view (`revalidate`; a bad place → beside furniture in view, or out of view again). An `away` monster does not hop
+until it has been seen. Search cues: the growl is panned by `bearingOf` (also behind you), and after
+`monsterHintAfterMs` (25 s) unseen an arrow pulses at the screen edge (`drawMonsterHint`).
