@@ -180,3 +180,16 @@ Under the finger the red dot was hidden. Two options, switched in the game with 
 `cross` (default) — a fluorescent orange bar across the line at the finger, 80 px long; `start` — the red dot at the
 line's start, the light runs from the finger back to it. The aim is the finger's stop point either way; the miss rule is
 unchanged. `drawAimLine(ctx, view, scale, mode)`.
+
+## Changed in version 28 (owner, 17 Dec): no accuracy part
+
+The owner found both stop marks (v26) awkward and asked to drop the accuracy part: "only the power, and the shot lands
+exactly where the finger stops; the power sets how hard it hits".
+- `ShotInput`: idle → charging → drawing → idle. Lifting fires `onFire({aim, power})` at the finger's position
+  (kept 8 px inside the screen). Lifting without drawing fires where the finger is. No light, no `filling` state.
+- `shotFired` in `app.js`: a target under that point is hit for `damageFor(power)`; otherwise a miss that lands there.
+- Kept: charge, `minPower` dud, overheat misfire (four beams), cancel zone, tag tap.
+- Removed: `fillMs`, `missChance`, `wildEnd`, `hasSettled`; config `fillSlowMs`, `fillFastMs`, `missPerDark`,
+  `settlePx/settleMs`, `drawMaxMs`, `wild*`, `short*`; the 🎯 button; `tools/sim/aim.mjs` (it simulated the timing rule).
+- Lesson: three steps (hold, slide to the target, lift); key `facetag:shotTutorialSeen28`.
+

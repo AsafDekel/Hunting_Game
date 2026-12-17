@@ -2,7 +2,7 @@ import "./_setup.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CONFIG } from "../../../js/config.js";
-import { powerAt, linePath, pathLength, pathPart, fillMs, missChance, wildEnd, damageFor, quality } from "../../../js/game/shot.js";
+import { powerAt, linePath, pathLength, pathPart, damageFor, quality } from "../../../js/game/shot.js";
 import { ShotInput } from "../../../js/game/shot-input.js";
 
 const C = CONFIG.shot, size = { w: 390, h: 844 }, center = { x: 195, y: 422 };
@@ -22,17 +22,6 @@ test("damage grows with power: full power takes a quarter of a top player's heal
   assert.equal(quality(0.96, C), "perfect");
 });
 
-test("miss chance: 2.5 × the part of the line still dark; the light reaching the dot first is a sure miss", () => {
-  const close = (a, b) => Math.abs(a - b) < 1e-9;
-  assert.ok(close(missChance(0.95, C), 0.125));
-  assert.ok(close(missChance(0.9, C), 0.25), "last 10%: up to 25%");
-  assert.ok(close(missChance(0.8, C), 0.5));
-  assert.ok(close(missChance(0.7, C), 0.75));
-  assert.equal(missChance(0.6, C), 1, "40% still dark: a sure miss");
-  assert.equal(missChance(0.2, C), 1);
-  assert.equal(missChance(1, C), 1, "reached the red dot");
-});
-
 // A fake element and clock to drive the input state machine.
 function rig(opts = {}) {
   const listeners = {};
@@ -47,14 +36,12 @@ function rig(opts = {}) {
   return { inp, ev, clock, events };
 }
 
-// Holds until `hold` ms, draws through pts (one every 16 ms), rests until the line is set. Returns the time it was set.
+// Holds until `hold` ms, then draws through pts (one every 16 ms) without lifting.
 function draw(r, hold, pts, from = { x: 200, y: 600 }) {
   r.ev("pointerdown", from.x, from.y);
   r.clock.t = hold;
   for (const p of pts) { r.ev("pointermove", p.x, p.y); r.inp.tick(); r.clock.t += 16; }
-  for (let i = 0; i < 200 && r.inp.state !== "filling"; i++) { r.inp.tick(); r.clock.t += 4; }
-  assert.equal(r.inp.state, "filling");
-  return r.inp.fillAt;
+  assert.equal(r.inp.state, "drawing");
 }
 const line = (dx, dy, n = 12) => Array.from({ length: n }, (_, i) => ({ x: 200 + dx * (i + 1) / n, y: 600 + dy * (i + 1) / n }));
 const shotOf = r => r.events.filter(e => e.aim);
@@ -91,34 +78,26 @@ test("the line has the length and the end of the finger's move, and may curve", 
   assert.ok(pathLength(v.path) > 170, "keeps the bend: " + pathLength(v.path));
 });
 
-test("lifting reports how much of the line was lit; lifting while drawing counts as nothing lit", () => {
-  for (const f of [0.5, 0.9, 0.99]) {
-    const r = rig(); const t0 = draw(r, 1000, line(80, -120));
-    const aim = r.inp.view().aim;
-    r.clock.t = t0 + fillMs(1, C) * f; r.ev("pointerup", 280, 480);
-    const shot = shotOf(r)[0];
-    assert.equal(shot.timing, "lifted");
-    assert.ok(Math.abs(shot.fill - f) < 1e-9, `fill ${shot.fill}`);
-    assert.deepEqual(shot.aim, aim);
+test("v28: lifting fires exactly where the finger stopped, with the power of the charge; no timing", () => {
+  for (const wait of [0, 300, 3000]) { // resting before lifting changes nothing
+    const r = rig(); draw(r, 1000, line(80, -120));
+    r.clock.t += wait; r.inp.tick();
+    assert.equal(r.inp.state, "drawing");
+    r.ev("pointerup", 280, 480);
+    const shots = shotOf(r);
+    assert.equal(shots.length, 1);
+    assert.deepEqual(shots[0].aim, { x: 280, y: 480 });
+    assert.equal(shots[0].power, 1);
+    assert.equal(shots[0].fill, undefined);
   }
+});
+
+test("lifting without drawing fires at the finger, with the power so far", () => {
   const r = rig();
-  r.ev("pointerdown", 200, 600); r.clock.t = 800;
-  for (const p of line(80, -120)) { r.ev("pointermove", p.x, p.y); r.clock.t += 16; }
-  r.ev("pointerup", 280, 480);
-  assert.equal(shotOf(r)[0].fill, 0);
-});
-
-test("a finger that never lifts fires a late shot once, and the lift after it does nothing", () => {
-  const r = rig(); const t0 = draw(r, 1000, line(80, -120));
-  r.clock.t = t0 + fillMs(1, C) + 1; r.inp.tick(); r.inp.tick();
-  r.ev("pointerup", 280, 480);
-  assert.deepEqual(shotOf(r).map(e => e.timing), ["late"]);
-});
-
-test("moving the finger after the line is set does not change it", () => {
-  const r = rig(); const t0 = draw(r, 1000, line(80, -120)); const aim = r.inp.view().aim;
-  r.clock.t = t0 + 100; r.ev("pointermove", 100, 300);
-  assert.deepEqual(r.inp.view().aim, aim);
+  r.ev("pointerdown", 150, 300); r.clock.t = C.chargeMs / 2; r.ev("pointerup", 150, 300);
+  const [shot] = shotOf(r);
+  assert.deepEqual(shot.aim, { x: 150, y: 300 });
+  assert.ok(Math.abs(shot.power - 0.5) < 1e-9);
 });
 
 test("a short press fires nothing (dud); a quick tap on a tag is a tag tap", () => {
@@ -138,30 +117,9 @@ test("sliding off the bottom cancels", () => {
   assert.ok(!events.some(e => e.aim || e === "dud"), JSON.stringify(events));
 });
 
-test("stronger = the light is faster", () => {
-  assert.ok(fillMs(1, C) < fillMs(0.3, C));
-});
-
 test("a part of a path: ends on the path at that share of its length", () => {
   const p = linePath([{ x: 100, y: 300 }, { x: 200, y: 300 }], size), half = pathPart(p, 0.5);
   assert.deepEqual(half[half.length - 1], { x: 150, y: 300 });
   assert.equal(pathLength(pathPart(p, 1)), 100);
   assert.equal(linePath([{ x: 100, y: 300 }, { x: 900, y: 300 }], size)[1].x, 382, "kept inside the screen");
-});
-
-test("wild shots reach every side of the screen, never toward the target; under a quarter power they die on the way", () => {
-  let seed = 9;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const from = { x: 150, y: 520 }, sides = { up: 0, right: 0, down: 0, left: 0 };
-  const onEdge = p => Math.abs(p.y) < 1e-6 ? "up" : Math.abs(p.x - size.w) < 1e-6 ? "right" : Math.abs(p.y - size.h) < 1e-6 ? "down" : Math.abs(p.x) < 1e-6 ? "left" : null;
-  const turn = (a, b) => { const d = Math.atan2(a.y - from.y, a.x - from.x) - Math.atan2(b.y - from.y, b.x - from.x); return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180 / Math.PI; };
-  for (let i = 0; i < 2000; i++) {
-    const target = { x: rnd() * size.w, y: rnd() * size.h };
-    const p = wildEnd(from, target, 0.25 + rnd() * 0.75, size, C, rnd);
-    const side = onEdge(p); assert.ok(side, JSON.stringify(p)); sides[side]++;
-    assert.ok(turn(p, target) >= C.wildMinTurnDeg - 1e-6);
-    const q = wildEnd(from, target, 0.24, size, C, rnd);
-    assert.equal(onEdge(q), null, "short"); assert.ok(turn(q, target) >= C.wildMinTurnDeg - 1e-6);
-  }
-  for (const k in sides) assert.ok(sides[k] > 250, JSON.stringify(sides));
 });

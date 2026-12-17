@@ -548,7 +548,7 @@ export class World3D {
     m.phase = Math.random() * 10;
     m.hurtAt = -1e9;
     m.dying = 0;
-    m.nextTeleport = performance.now() + rand(6000, 12000);
+    m.nextTeleport = performance.now() + rand(...this.cfg.monsterHopMs);
     m.nextGaze = 0;
     m.gazeOffset = 0;
     m.baseY = m.body.position.y;
@@ -710,9 +710,12 @@ export class World3D {
     const appear = Math.min(1, (now - m.born) / 450);
     // Monsters stand still on their spot and occasionally teleport (no sliding over the floor).
     // A monster out of view waits there to be found (v26); once seen it hops, sometimes out of view again.
-    if (!m.dying && now > m.nextTeleport && !m.charging && !(m.spot?.pose === "away" && !this.isOnScreen(m))) {
+    // v28: it hops only after you have seen it, and not often (owner: "they jump around too fast")
+    if (!m.dying && this.isOnScreen(m)) m.seenOnce = true;
+    if (!m.seenOnce) m.nextTeleport = Math.max(m.nextTeleport, now + this.cfg.monsterHopMs[0]);
+    if (!m.dying && now > m.nextTeleport && !m.charging && m.seenOnce) {
       m.teleportAt = now;
-      m.nextTeleport = now + rand(7000, 14000);
+      m.nextTeleport = now + rand(...this.cfg.monsterHopMs);
       const view = this.view();
       const avoid = this.monsters.map(x => x.spot).filter(Boolean);
       const spot = m.spot && view && this.sceneModel

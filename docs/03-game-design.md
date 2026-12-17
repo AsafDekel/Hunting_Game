@@ -23,10 +23,9 @@ protected from the same shooter for 30 s (`killProtectMs`); a first wound is for
 Phone held normally. One finger. Replaces the timing bar and the hand gesture.
 
 1. **Press and hold** anywhere on the game view (not on a button or a tag): the weapon charges.
-2. **Without lifting, draw a line** with a clear move of the finger: power locks. The line starts at the screen
-   centre and copies the finger's path 1:1 (any length, may curve). When the finger stops, the line is set.
-3. Ultraviolet light fills the line up to a **red dot** at its end. **Lift** when it gets there: the shot lands on
-   the dot. Early or late: the shot goes wild.
+2. **Without lifting, slide** to the target with a clear move of the finger: power locks. A line shows the
+   finger's path (any length, may curve).
+3. **Lift**: the shot lands exactly where the finger stopped (v28). A target under that point is hit.
 
 | Quantity | Rule | Key (new, WP3) | Value |
 |---|---|---|---|
@@ -34,25 +33,18 @@ Phone held normally. One finger. Replaces the timing bar and the hand gesture.
 | Lock (v22) | the finger got `lockPx` away from where it was `lockWindowMs` ago; jitter and slow creep never count. The power is the charge when that move began (`startPx`), never below `minPower` | `shot.lockPx`, `shot.lockWindowMs`, `shot.startPx` | 30 px, 250 ms, 8 px |
 | Dud | lifting below this power fires nothing (soft click) | `shot.minPower` | 0.15 |
 | Overheat | holding without sliding longer than this cancels the shot, 0.6 s lockout. Shown as a misfire: four beams, one to a random point on each side of the screen (v20) | `shot.overheatMs` | 2500 ms |
-| Line set (v22) | the finger stayed within `settlePx` for `settleMs` (or drew for `drawMaxMs`) | `shot.settlePx`, `shot.settleMs`, `shot.drawMaxMs` | 8 px, 220 ms, 4000 ms |
-| Fill time | time for the light to fill the whole line, weakest → full power, whatever its length | `shot.fillSlowMs`, `shot.fillFastMs` | 1100 → 500 ms |
-| Miss chance (v23) | the red dot must be inside a target's frame when the finger lifts; then miss chance = 2.5 × the part of the line still dark; the light reaching the dot first, or 40%+ still dark, is a sure miss | `shot.missPerDark` | 2.5 |
-| Wild shot | lifted early, or not lifted by the end of the window (fires by itself): a random point on a random side of the screen, at least `wildMinTurnDeg` off the intended direction, hits nothing | `shot.wildMinTurnDeg` | 35° |
-| Short wild shot | below this power a wild shot covers only part of the way to the edge | `shot.shortBelow`, `shot.shortPart` | 0.25, 0.45 |
-| Lift without a line | the shot goes to the screen centre (unchanged) | — | — |
+| Lift without a line | the shot lands where the finger is (v28) | — | — |
 | Damage (v23) | power × 2.5 health points (a quarter of a top player's 10) | `shot.fullPowerHp` | 2.5 |
 | Perfect | `p ≥ shot.perfectFrom` and the bullet hits: louder sound, bigger impact, **no** extra damage | `shot.perfectFrom` | 0.95 |
 | Rate | minimum time between shots | `attemptCooldownMs` | 400 → 500 ms |
 | Cancel | slide into the bottom 8% of the screen and lift | `shot.cancelZone` | 0.08 |
 
-What this gives the player (the owner's intent): the line shows exactly where the shot will land and the red dot
-shows when to lift. Full power fills faster and forgives less; weak power is easy but does half damage.
+**v28 (owner, 17 Dec):** the accuracy part is gone. The shot lands exactly where the finger stops when it lifts; a
+target under that point is hit. Power only sets the damage (`fullPowerHp` × power). The fill light, the miss chance
+and the stop marks of v22–v26 are removed, with their settings (see WP3 "Changed in version 28").
 
-**Difficulty (v23):** `tools/sim/aim.mjs` simulates a player whose red dot lands σ 10 px from the target's centre and
-who lifts at the best planned moment (about 88–92% lit) with timing noise σ. σ 50 ms, monster's body (radius 25 px):
-full power 55%, p = 0.7: 64%, p = 0.45: 68%; head (15 px): 39 / 44 / 48%. σ 80 ms: body 41 / 51 / 56%, head 29 / 36 / 39%.
-Easier than before, as the owner asked; stronger shots do more damage but are harder to time. To make it harder,
-raise `missPerDark` or lower `fillFastMs`. Change these numbers only together with a new simulation run.
+**Monsters (v28):** nothing announces a monster before it exists. A monster does not hop before the player has seen
+it, and then stays put `monsterHopMs` = 25–45 s between hops (was 7–14 s).
 
 The shot is drawn as a laser beam (`CONFIG.laser`, `js/render/laser.js`): width at the muzzle 8 → 30 px with power,
 the far end 0.4 of that; it flares in 60 ms (the hit is judged then), holds 160 ms, fades in 280 ms.

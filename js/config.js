@@ -17,7 +17,7 @@ export const firebaseConfig = {
 //    different photos scored 0.51–0.89, different people at most 0.16.
 // =====================================================================
 // Shown on the home screen. Bump on every release players can notice (see CLAUDE.md).
-export const VERSION = 27;
+export const VERSION = 28;
 
 export const CONFIG = {
   // --- recognition ---
@@ -123,18 +123,10 @@ export const CONFIG = {
     minPower: 0.15,         // lifting below this power fires nothing
     overheatMs: 2500,       // holding without sliding this long cancels the shot...
     overheatLockMs: 600,    // ...and blocks the next one this long
-    // aim (v22, owner 15 Dec): the finger draws the line (any length, may curve). When it stops, light fills the whole
-    // line up to a red dot at its end. Lifting on the dot = the shot lands there; otherwise it goes wild.
+    // aim (v28, owner 17 Dec): the finger draws a line (any length, may curve) to the target; lifting fires, and the
+    // shot lands exactly where the finger stopped. The power only sets the damage.
     pointStepPx: 4,         // a new point of the line every this many px
-    settlePx: 8, settleMs: 220, // the finger stayed within settlePx for settleMs: the line is finished
     maxEventLagMs: 400,     // a touch event delivered up to this late is judged by the time it really happened
-    drawMaxMs: 4000,        // a line cannot be drawn for longer than this
-    fillSlowMs: 1100,       // time for the light to fill the line at the weakest power...
-    fillFastMs: 500,        // ...and at full power (stronger = faster = harder)
-    wildMinTurnDeg: 35,     // a wild shot leaves at least this far from the intended direction
-    shortBelow: 0.25,       // below this power a wild shot dies on the way...
-    shortPart: 0.45,        // ...after this part of the distance to the screen's edge
-    missPerDark: 2.5,       // miss chance = 2.5 × the part of the line still dark when the finger lifts (v23, owner 15 Dec)
     fullPowerHp: 2.5,       // health points a full-power hit takes (a quarter of a top player's 10); weaker = proportionally less
     perfectFrom: 0.95,      // a "perfect" shot: bigger effect, same damage
     cancelZone: 0.08,       // sliding into the bottom 8% of the screen and lifting = cancel
@@ -221,6 +213,7 @@ export const CONFIG = {
   monsterHpPerUnit: 1.5,    // monster health = its size class (1 or 2) × this: a full-power hit (2.5) kills a small one
   monsterAwayChance: 0.6,   // share of monsters that start out of the camera's view, to be searched for (v26)
   monsterHintAfterMs: 25000, // a monster not found for this long gets a small arrow at the screen edge
+  monsterHopMs: [25000, 45000], // a monster stays put this long before hopping, counted from when you first see it (v28; was 7–14 s)
   monsterMax: 1,            // one monster at a time
   monsterGrantMs: 60000,    // the next one comes 1 minute after the last one died (v20; was 5 minutes)
   stepBonusMs: 1500,        // each step while walking brings the next one 1.5 s sooner

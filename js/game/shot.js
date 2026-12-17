@@ -19,16 +19,6 @@ export function moveStart(samples, now, cfg) {
   return i;
 }
 
-/** True when the finger has (almost) not moved for settleMs: the line is finished. */
-export function hasSettled(samples, now, cfg) {
-  const last = samples[samples.length - 1];
-  for (let i = indexAt(samples, now - cfg.settleMs); i < samples.length; i++) {
-    if (samples[i].t > now - cfg.settleMs && i === 0) return false; // not enough history yet
-    if (dist(samples[i], last) > cfg.settlePx) return false;
-  }
-  return true;
-}
-
 /** The last sample at or before time t (the finger's position then). */
 function indexAt(samples, t) {
   let i = samples.length - 1;
@@ -77,39 +67,6 @@ export function pathPart(path, f) {
     left -= d;
   }
   return out;
-}
-
-/** Time (ms) the light takes to fill the whole line, whatever its length. Stronger = faster. */
-export function fillMs(power, cfg) {
-  return cfg.fillSlowMs - (cfg.fillSlowMs - cfg.fillFastMs) * power;
-}
-
-/**
- * Where a badly timed shot goes: a random point on a random side of the screen, never close to the intended
- * direction. Below shortBelow power the beam dies part of the way there. rnd: () => [0, 1).
- */
-export function wildEnd(from, intended, power, size, cfg, rnd) {
-  const want = Math.atan2(intended.y - from.y, intended.x - from.x);
-  const turn = p => Math.abs(Math.atan2(Math.sin(Math.atan2(p.y - from.y, p.x - from.x) - want), Math.cos(Math.atan2(p.y - from.y, p.x - from.x) - want)));
-  let best = null;
-  for (let i = 0; i < 24; i++) {
-    const side = Math.floor(rnd() * 4), k = 0.05 + rnd() * 0.9;
-    const p = side === 0 ? { x: size.w * k, y: 0 } : side === 1 ? { x: size.w, y: size.h * k } : side === 2 ? { x: size.w * k, y: size.h } : { x: 0, y: size.h * k };
-    if (!best || turn(p) > turn(best)) best = p;
-    if (turn(p) >= cfg.wildMinTurnDeg * Math.PI / 180) { best = p; break; }
-  }
-  const f = power < cfg.shortBelow ? cfg.shortPart : 1;
-  return { x: from.x + (best.x - from.x) * f, y: from.y + (best.y - from.y) * f };
-}
-
-/**
- * Chance (0..1) that a shot misses, from how much of the line was lit when the finger lifted (v23, owner 15 Dec):
- * 2.5 × the part still dark. Lifting in the last 10% before the red dot = up to 25%, at 20% = 50%, 40% or more
- * still dark = a sure miss. The light reaching the red dot before the finger lifts = a sure miss too.
- */
-export function missChance(fill, cfg) {
-  if (fill >= 1) return 1;
-  return Math.min(1, cfg.missPerDark * (1 - Math.max(0, fill)));
 }
 
 /** Damage of a hit in health points: grows with power; full power = fullPowerHp (a quarter of a top player's health). */
