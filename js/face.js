@@ -21,12 +21,12 @@ const pending = new Map();
 const yoloPending = new Map();
 
 /** Starts a model worker; results are routed to `map` by request id. */
-async function startWorker(script, model, map) {
+async function startWorker(script, model, map, opts = {}) {
   const worker = new Worker(new URL(script, import.meta.url), { type: "module" });
   await new Promise((resolve, reject) => {
     worker.onmessage = e => {
       const m = e.data;
-      if (m.type === "ready") resolve();
+      if (m.type === "ready") { worker.provider = m.provider || "wasm"; resolve(); }
       else if (m.type === "result") { map.get(m.id)?.resolve(m); map.delete(m.id); }
       else if (m.type === "error") {
         if (m.id && map.has(m.id)) { map.get(m.id).reject(new Error(m.error)); map.delete(m.id); }
@@ -36,6 +36,7 @@ async function startWorker(script, model, map) {
     worker.onerror = e => reject(new Error(e.message || "worker failed"));
     worker.postMessage({
       type: "init",
+      tryWebGPU: !!opts.tryWebGPU,
       wasmPaths: new URL("../vendor/ort/", import.meta.url).href,
       modelUrl: new URL(model, import.meta.url).href
     });
@@ -67,12 +68,16 @@ const humanConfig = {
   }
 };
 
-export async function loadModels(onProgress) {
+/** Which chip runs person detection: "webgpu" (graphics) or "wasm" (processor). */
+export const yoloProvider = () => yolo?.provider || null;
+
+/** opts.safeMode: after a crash, everything on the processor (the graphics path needs more memory). */
+export async function loadModels(onProgress, opts = {}) {
   onProgress?.("מודל איתור פנים");
   human = new Human(humanConfig);
   await human.load();
   onProgress?.("מודל איתור אנשים (YOLO)");
-  yolo = await startWorker("./yolo-worker.js", "../models/yolov8n-seg.onnx", yoloPending);
+  yolo = await startWorker("./yolo-worker.js", "../models/yolov8n-seg.onnx", yoloPending, { tryWebGPU: CONFIG.yoloTryWebGPU && !opts.safeMode });
   onProgress?.("מודל זיהוי פנים (ArcFace)");
   arc = await startWorker("./arc-worker.js", "../models/w600k_mbf.onnx", pending);
 }

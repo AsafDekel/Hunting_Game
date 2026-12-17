@@ -160,3 +160,10 @@ Measured with the debug overlay (WP0) on the owner's iPhone, 3 minutes into a ga
 | No valid spot | No monster; HUD says it is looking for a hiding place; bank timer keeps the monster owed |
 | Player walks (step counter) | Anchors, mattes, scans and spots are marked stale; hidden monsters fade out and re-place |
 | Offline / Firestore error | Shots still resolve locally; writes are retried by the SDK; never block the render loop |
+
+## Person detection on the graphics chip (v27)
+
+`yolo-worker.js` tries ONNX Runtime's WebGPU build first (`CONFIG.yoloTryWebGPU`), checks it with one real run, and
+falls back to WASM. Owner's iPhone probe (14 Dec): 119 ms vs 320 ms a frame. Same detections on both (checked on a
+local photo, 11 of 11 identical). After a crash or an unfinished load (`facetag:crashes`, `facetag:loading`) the app
+starts in safe mode: WASM only. The chip in use shows in `?debug=1` as "person model on".

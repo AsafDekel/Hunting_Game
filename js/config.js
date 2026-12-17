@@ -17,7 +17,7 @@ export const firebaseConfig = {
 //    different photos scored 0.51–0.89, different people at most 0.16.
 // =====================================================================
 // Shown on the home screen. Bump on every release players can notice (see CLAUDE.md).
-export const VERSION = 26;
+export const VERSION = 27;
 
 export const CONFIG = {
   // --- recognition ---
@@ -32,6 +32,7 @@ export const CONFIG = {
   voteMin: 3,              // good frames needed before any tag (player or NPC)
   trackMemoryMs: 1500,     // keep a person's tag this long when they briefly disappear
   npcMinFrames: 3,         // a person must be seen in this many frames before being tagged NPC
+  yoloTryWebGPU: true,     // person detection on the phone's graphics chip (owner's iPhone: 0.12 s vs 0.32 s a frame)
   personMinScore: 0.45,    // YOLO confidence needed to count a person
   screenMinScore: 0.3,     // YOLO confidence needed to count a TV / laptop / phone
   screenOverlap: 0.6,      // a face/person this much inside a TV/laptop/phone box is ignored

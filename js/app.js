@@ -2,7 +2,7 @@ import { CONFIG, firebaseConfig, VERSION, TEST_MODE } from "./config.js";
 import { scoreTable } from "./game/scores.js";
 import * as debug from "./debug.js";
 import * as fb from "./firebase.js";
-import { loadModels, detectFaces, detectScene, startCamera, stopCamera, drawLastCrop } from "./face.js";
+import { loadModels, yoloProvider, detectFaces, detectScene, startCamera, stopCamera, drawLastCrop } from "./face.js";
 import { emptySignature, isEmpty, allSamples, simTo, maxCross, withRecent, withAssisted, cosine, median } from "./signature.js";
 import { PersonTracker, buildEntities, containsPoint, prepareCandidates } from "./tracker.js";
 import { distanceMeters, watchLocation } from "./geo.js";
@@ -85,7 +85,10 @@ async function boot() {
     const crashedLoading = localStorage.getItem(LOADING_KEY);
     localStorage.setItem(LOADING_KEY, "1");     // still set on the next open = the phone closed the page while loading
     if (crashedLoading) debug.warn("the last load did not finish (the phone closed the page?)");
-    await loadModels(step => { $("loading-text").textContent = `טוען ${step}…`; });
+    // after a crash, or a load that never finished, everything runs on the processor (less memory)
+    const safeMode = !!crashedLoading || Number(localStorage.getItem(CRASH_KEY) || 0) >= CONFIG.scan.crashLimit;
+    await loadModels(step => { $("loading-text").textContent = `טוען ${step}…`; }, { safeMode });
+    debug.set("person model on", yoloProvider());
     localStorage.removeItem(LOADING_KEY);
     $("loading-text").textContent = "טוען פרופיל…";
     state.me = await fb.findPlayerByAuth(state.uid);

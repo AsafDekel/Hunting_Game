@@ -2,7 +2,9 @@
 // Input: a 640×640 letterboxed RGBA frame. Output: boxes in that 640×640 space, and for furniture
 // also a silhouette mask (so monsters can hide behind the real sofa, cut along its real outline).
 // Note: YOLOv8 (Ultralytics) is AGPL-3.0 licensed — fine for a prototype, check before publishing.
-import * as ort from "../vendor/ort/ort.wasm.min.mjs";
+// v27: runs on the phone's graphics chip (WebGPU) when it works — on the owner's iPhone 0.12 s a frame instead of
+// 0.32 s on the processor (WASM) — and falls back to WASM otherwise.
+let ort = null, provider = "wasm";
 
 const SIZE = 640;
 const KEEP = { 0: "person", 62: "tv", 63: "laptop", 67: "cell phone", 56: "chair", 57: "couch", 58: "potted plant", 59: "bed", 60: "dining table" };
@@ -62,10 +64,20 @@ self.onmessage = async e => {
   const msg = e.data;
   try {
     if (msg.type === "init") {
-      ort.env.wasm.wasmPaths = msg.wasmPaths;
-      ort.env.wasm.numThreads = 1;
-      session = await ort.InferenceSession.create(msg.modelUrl, { executionProviders: ["wasm"], enableCpuMemArena: false, enableMemPattern: false } /* lower peak memory: iPhone kills heavy tabs */);
-      self.postMessage({ type: "ready" });
+      for (const name of msg.tryWebGPU && self.navigator?.gpu ? ["webgpu", "wasm"] : ["wasm"]) {
+        try {
+          const mod = name === "webgpu" ? await import("../vendor/ort/ort.webgpu.min.mjs") : await import("../vendor/ort/ort.wasm.min.mjs");
+          mod.env.wasm.wasmPaths = msg.wasmPaths;
+          mod.env.wasm.numThreads = 1;
+          const s = await mod.InferenceSession.create(msg.modelUrl, { executionProviders: [name], enableCpuMemArena: false, enableMemPattern: false } /* lower peak memory: iPhone kills heavy tabs */);
+          // one real run: a graphics chip that says yes can still fail on first use
+          await s.run({ [s.inputNames[0]]: new mod.Tensor("float32", new Float32Array(3 * SIZE * SIZE), [1, 3, SIZE, SIZE]) });
+          ort = mod; session = s; provider = name;
+          break;
+        } catch (err) { /* try the next one */ }
+      }
+      if (!session) throw new Error("person model could not start");
+      self.postMessage({ type: "ready", provider });
     } else if (msg.type === "run") {
       const rgba = msg.rgba, N = SIZE * SIZE;
       const t = new Float32Array(3 * N);
@@ -74,7 +86,9 @@ self.onmessage = async e => {
         t[N + i] = rgba[i * 4 + 1] / 255;
         t[2 * N + i] = rgba[i * 4 + 2] / 255;
       }
+      const t0 = performance.now();
       const out = await session.run({ [session.inputNames[0]]: new ort.Tensor("float32", t, [1, 3, SIZE, SIZE]) });
+      const ms = performance.now() - t0;
       const boxes = out[session.outputNames[0]].data;
       const protos = session.outputNames[1] ? out[session.outputNames[1]].data : null;
       const dets = postprocess(boxes, msg.minScore);
@@ -87,7 +101,7 @@ self.onmessage = async e => {
         }
         delete d.i;
       }
-      self.postMessage({ type: "result", id: msg.id, detections: dets }, transfer);
+      self.postMessage({ type: "result", id: msg.id, detections: dets, ms, provider }, transfer);
     }
   } catch (err) {
     self.postMessage({ type: "error", id: msg.id, error: String((err && err.message) || err) });
